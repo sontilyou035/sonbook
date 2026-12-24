@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import {
@@ -13,11 +13,15 @@ import { useChapterPlayback } from '../playback'
 import {
   applyFontSize,
   applyTheme,
+  PLAYBACK_RATES,
   readFontSize,
+  readPlaybackRate,
   readTheme,
   saveFontSize,
+  savePlaybackRate,
   saveTheme,
   type FontSize,
+  type PlaybackRate,
   type Theme,
 } from '../preferences'
 import type {
@@ -155,6 +159,9 @@ export function ReaderPage() {
   const [tocOpen, setTocOpen] = useState(false)
   const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const [theme, setTheme] = useState<Theme>(() => readTheme())
+  const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(() =>
+    readPlaybackRate(),
+  )
   const resumeCursor =
     progress !== null &&
     progress.chapterOrdinal === ordinal &&
@@ -165,7 +172,24 @@ export function ReaderPage() {
           offsetMs: progress.offsetMs,
         }
       : null
-  const player = useChapterPlayback(bookId, ordinal, chapter, resumeCursor)
+  const [continueChapter, setContinueChapter] = useState<number | null>(null)
+  const continueFromRef = useRef<number | null>(null)
+  const player = useChapterPlayback(bookId, ordinal, chapter, resumeCursor, {
+    playbackRate,
+    continuePlaying: continueChapter === ordinal,
+    onChapterEnd: (nextOrdinal) => {
+      setTocOpen(false)
+      continueFromRef.current = ordinal
+      setContinueChapter(nextOrdinal)
+      if (bookId) {
+        navigate(`/books/${bookId}/chapters/${nextOrdinal}`)
+      }
+    },
+    onContinuePlayingStarted: () => {
+      continueFromRef.current = null
+      setContinueChapter(null)
+    },
+  })
   const autoFollow = useAutoFollow(
     player.activeSentenceId,
     `${bookId ?? ''}:${ordinal}`,
@@ -180,6 +204,23 @@ export function ReaderPage() {
     applyFontSize(fontSize)
     saveFontSize(fontSize)
   }, [fontSize])
+
+  useEffect(() => {
+    savePlaybackRate(playbackRate)
+  }, [playbackRate])
+
+  useEffect(() => {
+    if (continueChapter === null) {
+      return
+    }
+    if (
+      ordinal !== continueChapter &&
+      ordinal !== continueFromRef.current
+    ) {
+      continueFromRef.current = null
+      setContinueChapter(null)
+    }
+  }, [continueChapter, ordinal])
 
   useEffect(() => {
     if (!bookId) {
@@ -249,6 +290,8 @@ export function ReaderPage() {
       return
     }
     setTocOpen(false)
+    continueFromRef.current = null
+    setContinueChapter(null)
     navigate(`/books/${bookId}/chapters/${nextOrdinal}`)
   }
 
@@ -277,14 +320,32 @@ export function ReaderPage() {
         </div>
         <div className="reader-toolbar">
           {chapter ? (
-            <button
-              type="button"
-              className="toolbar-button"
-              onClick={player.togglePlay}
-              aria-label={player.isPlaying ? '暂停' : '播放'}
-            >
-              {player.isPlaying ? '暂停' : '播放'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="toolbar-button"
+                onClick={player.togglePlay}
+                aria-label={player.isPlaying ? '暂停' : '播放'}
+              >
+                {player.isPlaying ? '暂停' : '播放'}
+              </button>
+              <button
+                type="button"
+                className="toolbar-button"
+                onClick={player.skipPrevious}
+                disabled={!player.canSkipPrevious}
+              >
+                上一句
+              </button>
+              <button
+                type="button"
+                className="toolbar-button"
+                onClick={player.skipNext}
+                disabled={!player.canSkipNext}
+              >
+                下一句
+              </button>
+            </>
           ) : null}
           <button
             type="button"
@@ -336,6 +397,22 @@ export function ReaderPage() {
               <option value="dark">深色</option>
             </select>
           </label>
+          <label className="preference-control">
+            <span>语速</span>
+            <select
+              aria-label="语速"
+              value={playbackRate}
+              onChange={(event) =>
+                setPlaybackRate(Number(event.target.value) as PlaybackRate)
+              }
+            >
+              {PLAYBACK_RATES.map((rate) => (
+                <option key={rate} value={String(rate)}>
+                  {rate}×
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </header>
 
@@ -350,7 +427,11 @@ export function ReaderPage() {
                     to={`/books/${bookId}/chapters/${summary.ordinal}`}
                     className="toc-link"
                     aria-current={summary.ordinal === ordinal ? 'page' : undefined}
-                    onClick={() => setTocOpen(false)}
+                    onClick={() => {
+                      continueFromRef.current = null
+                      setContinueChapter(null)
+                      setTocOpen(false)
+                    }}
                   >
                     {summary.title}
                   </Link>

@@ -397,6 +397,13 @@ select {
   color: var(--accent-strong);
 }
 
+.toolbar-button:disabled {
+  border-color: var(--line);
+  color: var(--ink-soft);
+  cursor: default;
+  opacity: 0.55;
+}
+
 .preference-control {
   display: inline-flex;
   align-items: center;
