@@ -69,12 +69,17 @@ class TtsProvider(Protocol):
 
 
 _WHITESPACE = re.compile(r"\s+")
+_FOOTNOTE_MARKER = re.compile(r"[\[［]\s*\d+\s*[\]］]")
 
 
 def normalize_text(text: str) -> str:
-    """Text that goes into both the cache key and the local TTS engine."""
+    """Text that goes into both the cache key and the local TTS engine.
 
-    return _WHITESPACE.sub(" ", text).strip()
+    Footnote markers stay in the displayed sentence text but are not spoken.
+    """
+
+    without_markers = _FOOTNOTE_MARKER.sub("", text)
+    return _WHITESPACE.sub(" ", without_markers).strip()
 
 
 def segment_cache_key(identity: TtsIdentity, normalized_text: str) -> str:

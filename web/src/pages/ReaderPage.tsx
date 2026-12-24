@@ -8,6 +8,7 @@ import {
   getProgress,
   listChapters,
 } from '../api'
+import { useAutoFollow } from '../autoFollow'
 import { useChapterPlayback } from '../playback'
 import {
   applyFontSize,
@@ -165,6 +166,10 @@ export function ReaderPage() {
         }
       : null
   const player = useChapterPlayback(bookId, ordinal, chapter, resumeCursor)
+  const autoFollow = useAutoFollow(
+    player.activeSentenceId,
+    `${bookId ?? ''}:${ordinal}`,
+  )
 
   useEffect(() => {
     applyTheme(theme)
@@ -394,6 +399,15 @@ export function ReaderPage() {
         onError={player.handleAudioError}
         onPlaying={player.handlePlaying}
       />
+      {autoFollow.paused && player.activeSentenceId ? (
+        <button
+          type="button"
+          className="auto-follow-return"
+          onClick={autoFollow.resume}
+        >
+          回到朗读处
+        </button>
+      ) : null}
     </main>
   )
 }

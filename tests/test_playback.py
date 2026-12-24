@@ -212,6 +212,11 @@ def test_a_long_sentence_is_split_at_a_comma_and_keeps_one_sentence_timeline(
     assert first_body["chapterEnd"] is False
     assert first_body["durationMs"] == 1000
     assert _probe_audio(_audio_fetch(client, first_body).content)["duration_ms"] == 1000
+    assert [
+        event["text"]
+        for event in tts_calls(server.data_dir)
+        if event["event"] == "synthesize"
+    ] == ["在很久很久以前，"]
 
     continuation = _playback(client, book["id"], 0, max_ms=60000)
     assert continuation.status_code == 200, continuation.text
@@ -243,6 +248,31 @@ def test_a_long_sentence_is_split_at_a_comma_and_keeps_one_sentence_timeline(
     ]
     assert synthesized.count("在很久很久以前，") == 1
     assert synthesized.count(later_long_sentence) == 1
+
+
+def test_first_block_does_not_synthesize_the_long_sentence_remainder(
+    server_factory, upload, wait_for_import, tts_calls
+):
+    remainder = "有一个很长很长的故事从这里开始，并且一直讲到了今天还没有结束。"
+    server = server_factory(env={"SONBOOK_STUB_TTS_FAIL_FIRST": remainder})
+    with httpx.Client(base_url=server.base_url, timeout=15.0) as client:
+        book, chapter = _ready_book(
+            client, upload, wait_for_import, filename="long-sentence.epub"
+        )
+        first = _playback(client, book["id"], 0)
+        assert first.status_code == 200, first.text
+        assert first.json()["durationMs"] == 1000
+        synthesized = [
+            event["text"]
+            for event in tts_calls(server.data_dir)
+            if event["event"] == "synthesize"
+        ]
+        assert synthesized == ["在很久很久以前，"]
+        assert remainder not in synthesized
+
+        continuation = _playback(client, book["id"], 0, max_ms=60000)
+        assert continuation.status_code == 500
+        assert "朗读失败" in continuation.json()["detail"]
 
 
 def test_only_the_chapter_first_sentence_is_split_at_a_comma(
@@ -371,6 +401,31 @@ def test_chapter_end_and_next_chapter_ordinal(
     assert end["next"] is None
     assert end["chapterEnd"] is True
     assert end["nextChapterOrdinal"] is None
+
+
+def test_footnote_markers_stay_in_the_text_but_are_not_sent_to_tts(
+    client, upload, wait_for_import, server, tts_calls
+):
+    book, chapter = _ready_book(
+        client, upload, wait_for_import, filename="illustrated.epub"
+    )
+    sentence = _sentence(chapter, "带脚注的句子[1]后续文字。")
+    assert "[1]" in sentence["text"]
+
+    response = _playback(client, book["id"], sentence["ordinal"])
+    assert response.status_code == 200, response.text
+    assert response.json()["timeline"][0]["sentenceOrdinal"] == sentence["ordinal"]
+
+    synthesized = [
+        event["text"]
+        for event in tts_calls(server.data_dir)
+        if event["event"] == "synthesize"
+    ]
+    assert synthesized == ["带脚注的句子后续文字。"]
+    assert all("[1]" not in text and "［1］" not in text for text in synthesized)
+
+    visible = client.get(f"/api/books/{book['id']}/chapters/0").json()
+    assert _sentence(visible, "带脚注的句子[1]后续文字。")["id"] == sentence["id"]
 
 
 def test_model_warms_once_and_every_sentence_uses_one_voice(

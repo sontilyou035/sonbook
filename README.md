@@ -1,6 +1,6 @@
 # Sonbook
 
-只给自己用的本地 EPUB 听书器。当前版本（ticket 02 + 03 + 04）可以完成真实样书的连续听读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持；在阅读页点任意句子会用本机的 Kokoro v1.1-zh 合成并缓存，从该句开始连续播放整章，跟读高亮按服务端返回的时间线随音频移动，章节页有播放/暂停，客户端提前加载下一播放块；句子音频以 AAC 压缩缓存，合成失败时显示句子级错误并可重试。进度续听、自动滚动、上一句/下一句、语速、章末自动下一章和后台预生成留给后续 ticket。
+只给自己用的本地 EPUB 听书器。当前版本（ticket 02 + 03 + 04 + 05 + 06）可以完成真实样书的连续听读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持；在阅读页点任意句子会用本机的 Kokoro v1.1-zh 合成并缓存，从该句开始连续播放整章，跟读高亮按服务端返回的时间线随音频移动，当前句离开阅读区时页面自动滚动到舒适位置，手动滚动会暂停自动跟随并显示「回到朗读处」；章节页有播放/暂停，客户端提前加载下一播放块；句子音频以 AAC 压缩缓存，合成失败时显示句子级错误并可重试。听书位置自动保存为章节、句子和句内毫秒，书库显示每本书的进度；重新打开书时停在保存的章节和句子且不自动播放，点播放从保存的句内位置续听。上一句/下一句、语速、章末自动下一章和后台预生成留给后续 ticket。
 
 ## 环境
 
@@ -80,7 +80,7 @@ SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` 会先构建前端再运行 Playwright。E2E 通过 `Sonbook.command`（即 `./sonbook`）启动真实服务，所以请先完成上面的依赖安装。E2E 同样自动配置 stub TTS：固定 2 秒音频，并让“然后离开了。”这一句第一次合成失败，用来覆盖错误提示和重试。浏览器测试的 fixture 在 `tests/fixtures/`，用 `tests/fixtures/build_fixtures.py` 重新生成（生成结果已提交）。其中 `toc-grouped.epub` 覆盖目录分组，`illustrated.epub` 覆盖插图和脚注；后端测试还会用仓库根的样书《疗愈的饮食与断食.epub》验证真实目录、插图和脚注。
+`pnpm test:e2e` 会先构建前端再运行 Playwright。E2E 通过 `Sonbook.command`（即 `./sonbook`）启动真实服务，所以请先完成上面的依赖安装。E2E 同样自动配置 stub TTS：固定 2 秒音频，并让“然后离开了。”这一句第一次合成失败，用来覆盖错误提示和重试。浏览器测试的 fixture 在 `tests/fixtures/`，用 `tests/fixtures/build_fixtures.py` 重新生成（生成结果已提交）。其中 `toc-grouped.epub` 覆盖目录分组，`illustrated.epub` 覆盖插图和脚注，`auto-scroll.epub` 覆盖自动滚动、手动暂停与回到朗读处；后端测试还会用仓库根的样书《疗愈的饮食与断食.epub》验证真实目录、插图和脚注。
 
 真实 Kokoro 不进自动测试，用样书手动冒烟：
 
@@ -138,12 +138,14 @@ playwright.config.ts
 - `GET /api/health`
 - `POST /api/books`（multipart，字段名 `file`）：新书返回 201 + 状态 `importing`；重复返回 200 + 已有书；不支持的文件 415；损坏的文件 400
 - `GET /api/books`
-- `GET /api/books/{id}`
+- `GET /api/books/{id}`：书库和单本书信息包含 `progress`（章节、句子、句内毫秒、更新时间；未开始听时位置字段为 null）
 - `GET /api/books/{id}/cover`
 - `GET /api/books/{id}/images/{name}`
 - `GET /api/books/{id}/chapters`
 - `GET /api/books/{id}/chapters/{ordinal}`
 - `GET /api/books/{id}/chapters/{ordinal}/playback?from={sentenceOrdinal}&maxMs={n}&offsetMs={n}`：按需合成（或复用缓存）播放块并返回 `audioUrl`、块内 `timeline`（`sentenceOrdinal`、块内 `startMs`/`endMs`）、`next`（`sentenceOrdinal` + 句内 `offsetMs`）、`chapterEnd` 和 `nextChapterOrdinal`。省略 `maxMs` 时只返回第一小块（目标句，或章节首句在逗号处切开后的第一段）；传 `maxMs` 时从该位置起按句打包连续分段，直到下一句会超过 `maxMs` 为止（至少包含目标句）。`offsetMs` 用于从同一句的句内位置继续（例如长句切开后的后半段），默认 0。
+- `GET /api/books/{id}/progress`：读取保存的听书位置，返回章节、句子、句内毫秒、章节标题和更新时间
+- `PUT /api/books/{id}/progress`：保存 `{chapterOrdinal, sentenceOrdinal, offsetMs}`；书、章或句不存在时返回 404，非法数值返回 422
 - `GET /api/audio/{cacheKey}`：返回缓存的分段 AAC 音频（`audio/mp4`），带长期缓存头
 - `GET /api/blocks/{blockKey}`：返回按需拼好的播放块 AAC 音频（`audio/mp4`），带长期缓存头
 
