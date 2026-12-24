@@ -1,24 +1,4 @@
-import path from 'node:path'
-
-import type { Page } from '@playwright/test'
-
-import { expect, test } from './app-fixture'
-
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
-
-async function uploadAndOpen(
-  page: Page,
-  app: { url: string },
-  fixtureName: string,
-  bookTitle: string,
-) {
-  await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture(fixtureName))
-  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
-}
+import { expect, test, uploadAndOpenBook as uploadAndOpen } from './app-fixture'
 
 test('阅读页目录可以选择章节，上一章/下一章遵守首末章边界', async ({
   app,
@@ -79,6 +59,30 @@ test('正文插图显示，脚注文字保留且脚注链接不跳转', async ({
   await expect(
     page.locator('.sentence').filter({ hasText: '这是脚注的说明文字。' }),
   ).toBeVisible()
+})
+
+test('阅读页显示当前章节与句子进度，播放和跳章后更新', async ({
+  app,
+  page,
+}) => {
+  await uploadAndOpen(page, app, 'toc-grouped.epub', '目录分组之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+  const progress = page.getByTestId('reader-progress')
+  await expect(progress).toHaveText('第 1 / 2 章 · 第 1 / 4 句')
+
+  await page.getByRole('button', { name: '播放', exact: true }).click()
+  await expect(
+    page.locator('.sentence').filter({ hasText: '第一章第二段。' }),
+  ).toHaveAttribute('data-reading', 'true', { timeout: 8000 })
+  await expect(progress).toHaveText('第 1 / 2 章 · 第 2 / 4 句')
+
+  await page.getByRole('button', { name: '下一章' }).click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第二章 收尾' }),
+  ).toBeVisible()
+  await expect(progress).toHaveText('第 2 / 2 章 · 第 1 / 1 句')
 })
 
 test('字号和明暗主题可调，刷新后仍保持', async ({ app, page }) => {

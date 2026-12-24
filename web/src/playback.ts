@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import { describeError, getPlayback, saveProgress } from './api'
-import type { Chapter, Playback, PlaybackCursor, Sentence } from './types'
+import type {
+  Chapter,
+  Playback,
+  PlaybackCursor,
+  PlaybackTimelineEntry,
+  Sentence,
+} from './types'
 
 const PREFETCH_MAX_MS = 60000
 
@@ -15,7 +21,6 @@ type PrefetchEntry = {
   controller: AbortController
   promise: Promise<PrefetchedBlock | null>
   url: string | null
-  settled: boolean
 }
 
 type PlaybackContext = {
@@ -60,14 +65,12 @@ function revoke(url: string | null) {
   }
 }
 
-function positionAtTime(
-  playback: Playback,
-  startOffsetMs: number,
+function timelineIndexAt(
+  timeline: PlaybackTimelineEntry[],
   timeMs: number,
-): PlaybackCursor | null {
-  const timeline = playback.timeline
+): number {
   if (timeline.length === 0) {
-    return null
+    return -1
   }
   let index = 0
   for (let position = 0; position < timeline.length; position += 1) {
@@ -77,6 +80,19 @@ function positionAtTime(
       break
     }
   }
+  return index
+}
+
+function positionAtTime(
+  playback: Playback,
+  startOffsetMs: number,
+  timeMs: number,
+): PlaybackCursor | null {
+  const timeline = playback.timeline
+  if (timeline.length === 0) {
+    return null
+  }
+  const index = timelineIndexAt(timeline, timeMs)
 
   let base = startOffsetMs
   let previousOrdinal: number | null = null
@@ -512,7 +528,6 @@ export function useChapterPlayback(
       controller,
       promise: Promise.resolve(null),
       url: null,
-      settled: false,
     }
     entry.promise = (async (): Promise<PrefetchedBlock | null> => {
       try {
@@ -544,10 +559,8 @@ export function useChapterPlayback(
           return null
         }
         entry.url = url
-        entry.settled = true
         return { playback: next, url }
       } catch (caught) {
-        entry.settled = true
         if (controller.signal.aborted || isAbortError(caught)) {
           return null
         }
@@ -876,17 +889,11 @@ export function useChapterPlayback(
     const current = currentBlockRef.current
     if (!audio || !current) {
       return
-    }
-    const timeMs = Math.round(audio.currentTime * 1000)
-    let chosen = current.timeline[0]
-    for (const entry of current.timeline) {
-      if (timeMs >= entry.startMs) {
-        chosen = entry
-      } else {
-        break
-      }
-    }
-    if (chosen) {
+  }
+  const timeMs = Math.round(audio.currentTime * 1000)
+  const chosenIndex = timelineIndexAt(current.timeline, timeMs)
+  const chosen = chosenIndex >= 0 ? current.timeline[chosenIndex] : undefined
+  if (chosen) {
       const ordinalChanged = activeOrdinalRef.current !== chosen.sentenceOrdinal
       setActiveOrdinal(chosen.sentenceOrdinal)
       reportProgress(ordinalChanged)

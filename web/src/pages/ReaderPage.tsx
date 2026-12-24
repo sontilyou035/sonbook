@@ -1,6 +1,5 @@
 import {
   Fragment,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -12,10 +11,9 @@ import {
   describeError,
   getBook,
   getChapter,
-  getGeneration,
   getProgress,
   listChapters,
-  setGenerationPaused,
+  saveChapterView,
 } from '../api'
 import { useAutoFollow } from '../autoFollow'
 import {
@@ -43,10 +41,10 @@ import type {
   BookProgress,
   Chapter,
   ChapterSummary,
-  GenerationStatus,
   Paragraph,
   Sentence,
 } from '../types'
+import { useGenerationStatuses } from '../useGenerationStatuses'
 
 type PlaybackView = {
   activeId: string | null
@@ -174,12 +172,19 @@ export function ReaderPage() {
   const [tocOpen, setTocOpen] = useState(false)
   const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const [theme, setTheme] = useState<Theme>(() => readTheme())
-  const [generation, setGeneration] = useState<GenerationStatus | null>(null)
-  const [generationBusy, setGenerationBusy] = useState(false)
-  const [generationError, setGenerationError] = useState<string | null>(null)
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(() =>
     readPlaybackRate(),
   )
+  const generationState = useGenerationStatuses(bookId ? [bookId] : [])
+  const generation = bookId
+    ? (generationState.statuses[bookId] ?? null)
+    : null
+  const generationBusy = bookId
+    ? generationState.busy[bookId] === true
+    : false
+  const generationError = bookId
+    ? (generationState.errors[bookId] ?? null)
+    : null
   const resumeCursor =
     progress !== null &&
     progress.chapterOrdinal === ordinal &&
@@ -223,52 +228,11 @@ export function ReaderPage() {
     saveFontSize(fontSize)
   }, [fontSize])
 
-  const refreshGeneration = useCallback(async () => {
-    if (!bookId) {
-      return
+  function toggleGeneration() {
+    if (bookId) {
+      void generationState.toggle(bookId)
     }
-    try {
-      setGeneration(await getGeneration(bookId))
-      setGenerationError(null)
-    } catch {
-      // The ready chapter still works when status polling fails.
-    }
-  }, [bookId])
-
-  useEffect(() => {
-    setGeneration(null)
-    void refreshGeneration()
-  }, [refreshGeneration])
-
-  useEffect(() => {
-    if (generation?.status !== 'generating') {
-      return
-    }
-    const timer = window.setInterval(() => {
-      void refreshGeneration()
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [generation?.status, refreshGeneration])
-
-  const toggleGeneration = useCallback(async () => {
-    if (!bookId || !generation) {
-      return
-    }
-    const action = generationAction(generation)
-    if (!action) {
-      return
-    }
-    setGenerationBusy(true)
-    try {
-      const updated = await setGenerationPaused(bookId, action === 'pause')
-      setGeneration(updated)
-      setGenerationError(null)
-    } catch (caught) {
-      setGenerationError(describeError(caught))
-    } finally {
-      setGenerationBusy(false)
-    }
-  }, [bookId, generation])
+  }
 
   useEffect(() => {
     savePlaybackRate(playbackRate)
@@ -286,6 +250,15 @@ export function ReaderPage() {
       setContinueChapter(null)
     }
   }, [continueChapter, ordinal])
+
+  useEffect(() => {
+    if (!bookId || !chapter || chapter.ordinal !== ordinal) {
+      return
+    }
+    void saveChapterView(bookId, ordinal).catch(() => {
+      // The viewing hint only affects background order; reading still works.
+    })
+  }, [bookId, ordinal, chapter])
 
   useEffect(() => {
     if (!bookId) {
@@ -361,6 +334,12 @@ export function ReaderPage() {
   }
 
   const chapterCount = chapters?.length ?? 0
+  const chapterSentenceCount =
+    chapter?.paragraphs.reduce(
+      (total, paragraph) => total + paragraph.sentences.length,
+      0,
+    ) ?? 0
+  const currentSentenceOrdinal = player.position?.sentenceOrdinal ?? 0
   const previousOrdinal = ordinal > 0 ? ordinal - 1 : null
   const nextOrdinal = ordinal + 1 < chapterCount ? ordinal + 1 : null
   const generationButtonAction = generation
@@ -385,6 +364,22 @@ export function ReaderPage() {
             ← 返回书库
           </Link>
           {book ? <p className="reader-book">{book.title}</p> : null}
+          {chapter && chapterCount > 0 ? (
+            <p className="reader-progress" data-testid="reader-progress">
+              第 {ordinal + 1} / {chapterCount} 章
+              {chapterSentenceCount > 0 ? (
+                <>
+                  {' '}
+                  · 第{' '}
+                  {Math.min(
+                    currentSentenceOrdinal + 1,
+                    chapterSentenceCount,
+                  )}{' '}
+                  / {chapterSentenceCount} 句
+                </>
+              ) : null}
+            </p>
+          ) : null}
         </div>
         <div className="reader-toolbar">
           {chapter ? (

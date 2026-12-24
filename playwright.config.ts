@@ -10,8 +10,5 @@ export default defineConfig({
   use: {
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    launchOptions: {
-      args: ['--autoplay-policy=no-user-gesture-required'],
-    },
   },
 })

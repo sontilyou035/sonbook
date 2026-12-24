@@ -1,13 +1,15 @@
-import path from 'node:path'
-
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './app-fixture'
-
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
+import {
+  audioCurrentTime as currentTime,
+  audioElement as audio,
+  audioPlaybackRate as playbackRate,
+  expect,
+  isAudioPaused as paused,
+  sentenceByText as sentence,
+  test,
+  uploadAndOpenBook,
+} from './app-fixture'
 
 async function openBook(
   page: Page,
@@ -15,36 +17,10 @@ async function openBook(
   fixtureName: string,
   bookTitle: string,
 ) {
-  await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture(fixtureName))
-  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
+  await uploadAndOpenBook(page, app, fixtureName, bookTitle)
   await expect(
     page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
   ).toBeVisible()
-}
-
-function sentence(page: Page, text: string) {
-  return page.getByText(text, { exact: true })
-}
-
-function audio(page: Page) {
-  return page.locator('audio')
-}
-
-function paused(page: Page) {
-  return audio(page).evaluate((element) => (element as HTMLAudioElement).paused)
-}
-
-function currentTime(page: Page) {
-  return audio(page).evaluate(
-    (element) => (element as HTMLAudioElement).currentTime,
-  )
-}
-
-function playbackRate(page: Page) {
-  return audio(page).evaluate(
-    (element) => (element as HTMLAudioElement).playbackRate,
-  )
 }
 
 async function watchReadingTime(page: Page, text: string) {

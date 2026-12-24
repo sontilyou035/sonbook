@@ -114,6 +114,7 @@ _IMAGE_EXTENSIONS = {
     "image/webp": ".webp",
     "image/svg+xml": ".svg",
 }
+_BARE_NOTE_NUMBER = re.compile(r"\d+")
 
 
 def _local(tag: str) -> str:
@@ -135,6 +136,20 @@ def _children(element: ET.Element, name: str) -> list[ET.Element]:
 
 def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _superscript_text(element: ET.Element) -> str:
+    """Keep a bare numeric superscript as a bracketed footnote marker.
+
+    Footnote markers are displayed but must not be spoken. The content model
+    has no separate speech text, so a bare ``<sup>2</sup>`` becomes ``[2]``,
+    matching the marker form that TTS normalization already strips.
+    """
+
+    text = _normalize_text("".join(element.itertext()))
+    if text and _BARE_NOTE_NUMBER.fullmatch(text):
+        return f"[{text}]"
+    return text
 
 
 def _element_text(element: ET.Element | None) -> str:
@@ -348,6 +363,8 @@ def _inline_text(element: ET.Element) -> str:
             if tag not in _SKIP_TAGS:
                 if tag == "br":
                     parts.append(" ")
+                elif tag == "sup":
+                    parts.append(_superscript_text(child))
                 else:
                     walk(child)
             if child.tail:
@@ -403,6 +420,9 @@ def _extract_document(
             return
         if tag in {"img", "image"}:
             add_image(node)
+            return
+        if tag == "sup":
+            buffer.append(_superscript_text(node))
             return
         if tag == "br":
             buffer.append(" ")

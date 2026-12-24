@@ -25,6 +25,7 @@ from .audio import (
     AudioProcessingError,
     concat_to_aac,
 )
+from .content import plan_sentence_pieces
 from .tts import (
     SegmentAudio,
     SynthesisError,
@@ -32,39 +33,13 @@ from .tts import (
     TtsService,
 )
 
-MAX_FIRST_PIECE_CHARS = 32
 DEFAULT_BLOCK_MAX_MS = 60000
-_CLAUSE_PUNCTUATION = "，,"
+SEGMENT_PAUSE_MS = 150
 _BLOCK_BUILD_LOCK = threading.Lock()
 
 
 class PlaybackOffsetError(ValueError):
     """The requested sentence-internal offset is outside the sentence."""
-
-
-def split_sentence_pieces(text: str) -> list[str]:
-    """Split a long sentence at its first comma.
-
-    Both pieces keep the sentence's identity; the timeline still highlights
-    the whole sentence. Short sentences, and long ones without a comma, stay
-    as a single piece.
-    """
-
-    normalized = text.strip()
-    if not normalized:
-        return []
-    if len(normalized) <= MAX_FIRST_PIECE_CHARS:
-        return [normalized]
-    for index, character in enumerate(normalized):
-        if character not in _CLAUSE_PUNCTUATION:
-            continue
-        if index == 0 or index == len(normalized) - 1:
-            continue
-        prefix = normalized[: index + 1].strip()
-        suffix = normalized[index + 1 :].strip()
-        if prefix and suffix:
-            return [prefix, suffix]
-    return [normalized]
 
 
 @dataclass
@@ -95,6 +70,7 @@ def _block_cache_key(entries: list[_Entry]) -> str:
             "bitrate": AAC_BITRATE,
             "sample_rate": AAC_SAMPLE_RATE,
             "channels": AAC_CHANNELS,
+            "pause_ms": SEGMENT_PAUSE_MS,
         },
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -115,7 +91,8 @@ def _ensure_block_file(data_dir: Path, entries: list[_Entry]) -> str:
                 [
                     (entry.segment.path, entry.start_ms, entry.length_ms)
                     for entry in entries
-                ]
+                ],
+                pause_ms=SEGMENT_PAUSE_MS,
             )
         except AudioProcessingError as exc:
             raise SynthesisError(f"朗读失败：音频拼接失败：{exc}") from exc
@@ -126,12 +103,9 @@ def _ensure_block_file(data_dir: Path, entries: list[_Entry]) -> str:
 
 
 def _sentence_piece_texts(sentence: dict, *, split_long: bool) -> list[str]:
-    text = sentence.get("text", "")
-    if split_long:
-        pieces = split_sentence_pieces(text)
-    else:
-        stripped = text.strip()
-        pieces = [stripped] if stripped else []
+    pieces = plan_sentence_pieces(
+        sentence.get("text", ""), split_long=split_long
+    )
     if not pieces:
         raise SynthesisError("朗读失败：这一句没有可朗读的文字")
     return pieces
@@ -225,7 +199,9 @@ def _next_after(sentences: list[dict], index: int) -> dict | None:
 def _timeline(entries: list[_Entry]) -> tuple[list[dict], int]:
     timeline: list[dict] = []
     cursor_ms = 0
-    for entry in entries:
+    for index, entry in enumerate(entries):
+        if index > 0:
+            cursor_ms += SEGMENT_PAUSE_MS
         start_ms = cursor_ms
         end_ms = start_ms + entry.length_ms
         timeline.append(
@@ -279,6 +255,8 @@ def build_playback_block(
             raise PlaybackOffsetError("请求的句内位置超出了这一句")
         entries = _entries_from_offset(target["ordinal"], target_pieces, offset_ms)
         total_ms = sum(entry.length_ms for entry in entries)
+        if len(entries) > 1:
+            total_ms += SEGMENT_PAUSE_MS * (len(entries) - 1)
         last_index = target_index
         for index in range(target_index + 1, len(sentences)):
             if total_ms >= max_ms:
@@ -288,12 +266,15 @@ def build_playback_block(
                 tts, sentence, split_long=False, priority=priority
             )
             sentence_ms = _sentence_duration(pieces)
-            if total_ms + sentence_ms > max_ms:
+            added_ms = sentence_ms + (
+                SEGMENT_PAUSE_MS if entries and pieces else 0
+            )
+            if total_ms + added_ms > max_ms:
                 break
             entries.extend(
                 _entries_from_offset(sentence["ordinal"], pieces, 0)
             )
-            total_ms += sentence_ms
+            total_ms += added_ms
             last_index = index
         next_cursor = _next_after(sentences, last_index)
         chapter_end = next_cursor is None
@@ -305,16 +286,14 @@ def build_playback_block(
         and entries[0].length_ms == entries[0].segment.duration_ms
     ):
         audio_url = f"/api/audio/{entries[0].segment.cache_key}"
-        media_type = entries[0].segment.media_type
     else:
         block_key = _ensure_block_file(data_dir, entries)
         audio_url = f"/api/blocks/{block_key}"
-        media_type = AAC_MEDIA_TYPE
 
     return {
         "sentenceId": target.get("id"),
         "audioUrl": audio_url,
-        "mediaType": media_type,
+        "mediaType": AAC_MEDIA_TYPE,
         "durationMs": duration_ms,
         "timeline": timeline,
         "next": next_cursor,

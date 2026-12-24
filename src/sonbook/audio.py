@@ -126,12 +126,15 @@ def concat_to_aac(
     *,
     sample_rate: int = AAC_SAMPLE_RATE,
     bitrate: str = AAC_BITRATE,
+    pause_ms: int = 0,
 ) -> bytes:
     """Concatenate compressed segment slices into one AAC block.
 
     Each item is ``(path, start_ms, duration_ms)``. Source segments may decode
     with codec padding; trimming each slice back to its server-side duration
-    keeps the block duration equal to the timeline.
+    keeps the block duration equal to the timeline. When ``pause_ms`` is
+    positive, a silent gap of that length is inserted between consecutive
+    segments, exactly matching the block timeline.
     """
 
     if not segments:
@@ -140,7 +143,8 @@ def concat_to_aac(
         target = Path(directory) / "block.m4a"
         args: list[str] = []
         filters: list[str] = []
-        inputs: list[str] = []
+        sources: list[str] = []
+        gap_samples = round(pause_ms * sample_rate / 1000) if pause_ms > 0 else 0
         for index, (path, start_ms, duration_ms) in enumerate(segments):
             args.extend(["-i", str(path)])
             start_frame = round(start_ms * sample_rate / 1000)
@@ -149,9 +153,18 @@ def concat_to_aac(
                 f"[{index}:a]atrim=start_sample={start_frame}:end_sample={frames},"
                 f"asetpts=PTS-STARTPTS[a{index}]"
             )
-            inputs.append(f"[a{index}]")
+            sources.append(f"[a{index}]")
+            if gap_samples > 0 and index < len(segments) - 1:
+                filters.append(
+                    f"anullsrc=r={sample_rate}:cl=mono,"
+                    f"atrim=end_sample={gap_samples},"
+                    f"aformat=sample_fmts=fltp:sample_rates={sample_rate}:"
+                    f"channel_layouts=mono,"
+                    f"asetpts=PTS-STARTPTS[g{index}]"
+                )
+                sources.append(f"[g{index}]")
         filters.append(
-            "".join(inputs) + f"concat=n={len(segments)}:v=0:a=1[out]"
+            "".join(sources) + f"concat=n={len(sources)}:v=0:a=1[out]"
         )
         args.extend(
             [

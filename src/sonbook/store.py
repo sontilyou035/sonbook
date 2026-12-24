@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS generation_state (
     paused INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS view_state (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    chapter_ordinal INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -294,6 +300,33 @@ class Store:
         with self._connection() as connection:
             rows = connection.execute(
                 "SELECT * FROM progress ORDER BY updated_at DESC, book_id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def save_view_state(self, book_id: str, chapter_ordinal: int) -> dict:
+        updated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO view_state (book_id, chapter_ordinal, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(book_id) DO UPDATE SET
+                    chapter_ordinal = excluded.chapter_ordinal,
+                    updated_at = excluded.updated_at
+                """,
+                (book_id, chapter_ordinal, updated_at),
+            )
+            row = connection.execute(
+                "SELECT * FROM view_state WHERE book_id = ?", (book_id,)
+            ).fetchone()
+        if row is None:
+            raise LookupError(f"view state for book {book_id} disappeared after save")
+        return dict(row)
+
+    def list_view_states(self) -> list[dict]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM view_state ORDER BY updated_at DESC, book_id"
             ).fetchall()
         return [dict(row) for row in rows]
 

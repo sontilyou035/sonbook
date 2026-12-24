@@ -311,6 +311,22 @@ def main() -> None:
             "images/figure2.png": make_cover_png(40, 40, (120, 70, 48), (208, 168, 124)),
         },
     )
+    build_epub(
+        FIXTURE_DIR / "footnote-sup.epub",
+        title="上标之书",
+        author="上标作者",
+        uid="sonbook-footnote-sup",
+        chapters=[
+            {
+                "title": "上标一章",
+                "raw_xhtml": xhtml_document(
+                    "上标一章",
+                    "<h1>上标一章</h1>"
+                    "<p>裸上标<sup>2</sup>之后的文字。</p>",
+                ),
+            }
+        ],
+    )
     (FIXTURE_DIR / "damaged.epub").write_bytes(b"this is definitely not an epub archive")
     (FIXTURE_DIR / "notes.txt").write_text("这个文件不是 EPUB。\n", encoding="utf-8")
 

@@ -3,6 +3,7 @@ import type {
   BookProgress,
   Chapter,
   ChapterSummary,
+  ChapterView,
   GenerationStatus,
   Playback,
 } from './types'
@@ -65,6 +66,23 @@ export async function getBook(bookId: string): Promise<Book> {
 export async function getProgress(bookId: string): Promise<BookProgress> {
   return getJson<BookProgress>(
     `/api/books/${encodeURIComponent(bookId)}/progress`,
+  )
+}
+
+export async function saveChapterView(
+  bookId: string,
+  chapterOrdinal: number,
+): Promise<ChapterView> {
+  return getJson<ChapterView>(
+    `/api/books/${encodeURIComponent(bookId)}/view`,
+    {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ chapterOrdinal }),
+    },
   )
 }
 

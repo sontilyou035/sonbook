@@ -1,13 +1,15 @@
-import path from 'node:path'
-
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './app-fixture'
+import {
+  audioCurrentTime as currentTime,
+  audioElement as audio,
+  expect,
+  isAudioPaused as paused,
+  sentenceByText as sentence,
+  test,
+  uploadAndOpenBook,
+} from './app-fixture'
 
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
 const STUB_AUDIO_SECONDS = 2
 
 async function openBook(
@@ -16,28 +18,10 @@ async function openBook(
   fixtureName: string,
   bookTitle: string,
 ) {
-  await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture(fixtureName))
-  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
+  await uploadAndOpenBook(page, app, fixtureName, bookTitle)
   await expect(
     page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
   ).toBeVisible()
-}
-
-function sentence(page: Page, text: string) {
-  return page.getByText(text, { exact: true })
-}
-
-function audio(page: Page) {
-  return page.locator('audio')
-}
-
-function currentTime(page: Page) {
-  return audio(page).evaluate((element) => (element as HTMLAudioElement).currentTime)
-}
-
-function paused(page: Page) {
-  return audio(page).evaluate((element) => (element as HTMLAudioElement).paused)
 }
 
 test('播放按钮从当前位置连续播放，提前预取下一块，暂停后能继续', async ({
@@ -213,9 +197,7 @@ test('章节首句过长时第一块只给前半句，之后仍按整句高亮�
   app,
   page,
 }) => {
-  await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture('long-sentence.epub'))
-  await page.getByRole('link', { name: '打开《长句之书》' }).click()
+  await uploadAndOpenBook(page, app, 'long-sentence.epub', '长句之书')
   await expect(
     page.getByRole('heading', { level: 1, name: '长句一章' }),
   ).toBeVisible()
