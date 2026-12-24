@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .epub import EpubError, EpubInfo, inspect_epub
 from .importer import ImportWorker
+from .playback import PlaybackOffsetError, build_playback_block
 from .store import Store
 from .tts import CACHE_KEY_PATTERN, SynthesisError
 
@@ -233,6 +234,8 @@ def get_playback(
     book_id: str,
     ordinal: int,
     from_sentence: int = Query(0, alias="from", ge=0),
+    max_ms: int | None = Query(None, alias="maxMs", ge=1),
+    offset_ms: int = Query(0, alias="offsetMs", ge=0),
 ) -> dict:
     store = _store(request)
     book = _get_book_or_404(store, book_id)
@@ -252,14 +255,7 @@ def get_playback(
     )
     if index is None:
         raise HTTPException(status_code=404, detail="找不到这个句子")
-    target = sentences[index]
-    try:
-        segment = request.app.state.tts.synthesize_sentence(target.get("text", ""))
-    except SynthesisError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    next_sentence = sentences[index + 1] if index + 1 < len(sentences) else None
-    chapter_end = next_sentence is None
     next_chapter = next(
         (
             chapter["ordinal"]
@@ -268,27 +264,24 @@ def get_playback(
         ),
         None,
     )
+    try:
+        block = build_playback_block(
+            request.app.state.tts,
+            request.app.state.data_dir,
+            sentences,
+            index,
+            max_ms=max_ms,
+            offset_ms=offset_ms,
+            next_chapter_ordinal=next_chapter,
+        )
+    except PlaybackOffsetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SynthesisError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {
         "bookId": book_id,
         "chapterOrdinal": ordinal,
-        "sentenceId": target.get("id"),
-        "audioUrl": f"/api/audio/{segment.cache_key}",
-        "mediaType": segment.media_type,
-        "durationMs": segment.duration_ms,
-        "timeline": [
-            {
-                "sentenceOrdinal": target["ordinal"],
-                "startMs": 0,
-                "endMs": segment.duration_ms,
-            }
-        ],
-        "next": (
-            {"sentenceOrdinal": next_sentence["ordinal"], "offsetMs": 0}
-            if next_sentence is not None
-            else None
-        ),
-        "chapterEnd": chapter_end,
-        "nextChapterOrdinal": next_chapter,
+        **block,
     }
 
 
@@ -308,6 +301,25 @@ def get_audio(request: Request, cache_key: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="找不到这段音频")
     return FileResponse(
         audio_path,
-        media_type=segment["media_type"] or "audio/wav",
+        media_type=segment["media_type"] or "audio/mp4",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@router.get("/blocks/{block_key}")
+def get_block(request: Request, block_key: str) -> FileResponse:
+    if CACHE_KEY_PATTERN.fullmatch(block_key) is None:
+        raise HTTPException(status_code=404, detail="找不到这个播放块")
+    block_path = (
+        request.app.state.data_dir
+        / "blocks"
+        / block_key[:2]
+        / f"{block_key}.m4a"
+    )
+    if not block_path.is_file():
+        raise HTTPException(status_code=404, detail="找不到这个播放块")
+    return FileResponse(
+        block_path,
+        media_type="audio/mp4",
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )

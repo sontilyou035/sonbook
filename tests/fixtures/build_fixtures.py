@@ -226,6 +226,26 @@ def main() -> None:
         ],
     )
     build_epub(
+        FIXTURE_DIR / "long-sentence.epub",
+        title="长句之书",
+        author="长句作者",
+        uid="sonbook-long-sentence",
+        chapters=[
+            {
+                "title": "长句一章",
+                "paragraphs": [
+                    "在很久很久以前，有一个很长很长的故事从这里开始，并且一直讲到了今天还没有结束。",
+                    "下一句很短。",
+                    "这是一个出现在后面的非常非常长的句子，它真的不应该在播放块里被切开。",
+                ],
+            },
+            {
+                "title": "长句二章",
+                "paragraphs": ["另一章。"],
+            },
+        ],
+    )
+    build_epub(
         FIXTURE_DIR / "malformed-chapter.epub",
         title="损坏的章节",
         author="某人",

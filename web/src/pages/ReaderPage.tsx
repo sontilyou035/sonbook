@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
-import { describeError, getBook, getChapter, getPlayback, listChapters } from '../api'
+import { describeError, getBook, getChapter, listChapters } from '../api'
+import { useChapterPlayback } from '../playback'
 import {
   applyFontSize,
   applyTheme,
@@ -139,15 +140,10 @@ export function ReaderPage() {
   const [chapter, setChapter] = useState<Chapter | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [activeSentenceId, setActiveSentenceId] = useState<string | null>(null)
-  const [pendingSentenceId, setPendingSentenceId] = useState<string | null>(null)
-  const [playErrors, setPlayErrors] = useState<Record<string, string>>({})
-  const requestRef = useRef(0)
-  const abortRef = useRef<AbortController | null>(null)
-  const audioRef = useRef<HTMLAudioElement | null>(null)
   const [tocOpen, setTocOpen] = useState(false)
   const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const [theme, setTheme] = useState<Theme>(() => readTheme())
+  const player = useChapterPlayback(bookId, ordinal, chapter)
 
   useEffect(() => {
     applyTheme(theme)
@@ -171,17 +167,6 @@ export function ReaderPage() {
       return
     }
     let cancelled = false
-    requestRef.current += 1
-    abortRef.current?.abort()
-    setActiveSentenceId(null)
-    setPendingSentenceId(null)
-    setPlayErrors({})
-    const audio = audioRef.current
-    if (audio) {
-      audio.pause()
-      audio.removeAttribute('src')
-      audio.load()
-    }
     setLoading(true)
     setError(null)
     Promise.all([getBook(bookId), listChapters(bookId), getChapter(bookId, ordinal)])
@@ -220,103 +205,12 @@ export function ReaderPage() {
   const previousOrdinal = ordinal > 0 ? ordinal - 1 : null
   const nextOrdinal = ordinal + 1 < chapterCount ? ordinal + 1 : null
 
-  useEffect(() => {
-    return () => {
-      requestRef.current += 1
-      abortRef.current?.abort()
-      audioRef.current?.pause()
-    }
-  }, [])
-
-  async function playSentence(sentence: Sentence) {
-    if (!bookId || !chapter) {
-      return
-    }
-    const requestId = requestRef.current + 1
-    requestRef.current = requestId
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    const audio = audioRef.current
-    if (audio) {
-      audio.pause()
-      audio.removeAttribute('src')
-      audio.load()
-      audio.onended = null
-      audio.onerror = null
-    }
-    setActiveSentenceId(sentence.id)
-    setPendingSentenceId(sentence.id)
-    setPlayErrors((previous) => {
-      if (!(sentence.id in previous)) {
-        return previous
-      }
-      const next = { ...previous }
-      delete next[sentence.id]
-      return next
-    })
-    try {
-      const playback = await getPlayback(
-        bookId,
-        chapter.ordinal,
-        sentence.ordinal,
-        controller.signal,
-      )
-      if (requestId !== requestRef.current) {
-        return
-      }
-      setPendingSentenceId(null)
-      if (!audio) {
-        return
-      }
-      audio.src = playback.audioUrl
-      audio.onended = () => {
-        if (requestId !== requestRef.current) {
-          return
-        }
-        setActiveSentenceId(null)
-      }
-      audio.onerror = () => {
-        if (requestId !== requestRef.current) {
-          return
-        }
-        setActiveSentenceId(null)
-        setPlayErrors((previous) => ({
-          ...previous,
-          [sentence.id]: '朗读播放失败，请重试',
-        }))
-      }
-      try {
-        await audio.play()
-      } catch (caught) {
-        if (requestId !== requestRef.current) {
-          return
-        }
-        setActiveSentenceId(null)
-        setPlayErrors((previous) => ({
-          ...previous,
-          [sentence.id]: describeError(caught),
-        }))
-      }
-    } catch (caught) {
-      if (requestId !== requestRef.current) {
-        return
-      }
-      setPendingSentenceId(null)
-      setActiveSentenceId(null)
-      setPlayErrors((previous) => ({
-        ...previous,
-        [sentence.id]: describeError(caught),
-      }))
-    }
-  }
-
   const playback: PlaybackView = {
-    activeId: activeSentenceId,
-    pendingId: pendingSentenceId,
-    errors: playErrors,
+    activeId: player.activeSentenceId,
+    pendingId: player.pending ? player.activeSentenceId : null,
+    errors: player.errors,
     onPlay: (sentence) => {
-      void playSentence(sentence)
+      player.playSentence(sentence)
     },
   }
 
@@ -330,6 +224,16 @@ export function ReaderPage() {
           {book ? <p className="reader-book">{book.title}</p> : null}
         </div>
         <div className="reader-toolbar">
+          {chapter ? (
+            <button
+              type="button"
+              className="toolbar-button"
+              onClick={player.togglePlay}
+              aria-label={player.isPlaying ? '暂停' : '播放'}
+            >
+              {player.isPlaying ? '暂停' : '播放'}
+            </button>
+          ) : null}
           <button
             type="button"
             className="toolbar-button"
@@ -419,7 +323,7 @@ export function ReaderPage() {
       ) : chapter ? (
         <article className="chapter">
           <h1 className="chapter-title">{chapter.title}</h1>
-          {pendingSentenceId ? (
+          {player.pending ? (
             <p className="reader-status" role="status">
               正在准备朗读…
             </p>
@@ -429,7 +333,15 @@ export function ReaderPage() {
           </div>
         </article>
       ) : null}
-      <audio ref={audioRef} preload="auto" hidden />
+      <audio
+        ref={player.audioRef}
+        preload="auto"
+        hidden
+        onTimeUpdate={player.handleTimeUpdate}
+        onEnded={player.handleEnded}
+        onError={player.handleAudioError}
+        onPlaying={player.handlePlaying}
+      />
     </main>
   )
 }

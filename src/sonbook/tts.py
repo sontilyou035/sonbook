@@ -16,6 +16,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from .audio import (
+    AAC_BITRATE,
+    AAC_CHANNELS,
+    AAC_CODEC,
+    AAC_CONTAINER,
+    AAC_MEDIA_TYPE,
+    AAC_SAMPLE_RATE,
+    AudioProcessingError,
+    transcode_to_aac,
+    wav_duration_ms,
+)
+
 logger = logging.getLogger("sonbook.tts")
 
 CACHE_KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
@@ -71,6 +83,13 @@ def segment_cache_key(identity: TtsIdentity, normalized_text: str) -> str:
         "model": identity.model,
         "voice": identity.voice,
         "params": identity.params,
+        "encoding": {
+            "container": AAC_CONTAINER,
+            "codec": AAC_CODEC,
+            "bitrate": AAC_BITRATE,
+            "sample_rate": AAC_SAMPLE_RATE,
+            "channels": AAC_CHANNELS,
+        },
         "text": normalized_text,
     }
     encoded = json.dumps(
@@ -80,9 +99,7 @@ def segment_cache_key(identity: TtsIdentity, normalized_text: str) -> str:
 
 
 _MEDIA_EXTENSIONS = {
-    "audio/wav": ".wav",
-    "audio/aac": ".aac",
-    "audio/mp4": ".m4a",
+    AAC_MEDIA_TYPE: ".m4a",
 }
 
 
@@ -110,6 +127,23 @@ class TtsService:
     def stop(self) -> None:
         self.provider.close()
 
+    def _ready_segment(self, cache_key: str) -> SegmentAudio | None:
+        existing = self.store.get_segment(cache_key)
+        if existing is None or existing["status"] != "ready":
+            return None
+        audio_path = existing.get("audio_path")
+        if not audio_path:
+            return None
+        path = self.data_dir / audio_path
+        if not path.is_file():
+            return None
+        return SegmentAudio(
+            cache_key=cache_key,
+            path=path,
+            media_type=existing["media_type"] or AAC_MEDIA_TYPE,
+            duration_ms=existing["duration_ms"] or 0,
+        )
+
     def synthesize_sentence(self, text: str) -> SegmentAudio:
         normalized = normalize_text(text)
         if not normalized:
@@ -119,19 +153,16 @@ class TtsService:
             self.identity.params, ensure_ascii=False, sort_keys=True
         )
 
+        # A cache hit must not wait behind a long synthesis (for example a
+        # client prefetching the next playback block).
+        cached = self._ready_segment(cache_key)
+        if cached is not None:
+            return cached
+
         with self._lock:
-            existing = self.store.get_segment(cache_key)
-            if existing is not None and existing["status"] == "ready":
-                audio_path = existing.get("audio_path")
-                if audio_path:
-                    path = self.data_dir / audio_path
-                    if path.is_file():
-                        return SegmentAudio(
-                            cache_key=cache_key,
-                            path=path,
-                            media_type=existing["media_type"] or "audio/wav",
-                            duration_ms=existing["duration_ms"] or 0,
-                        )
+            cached = self._ready_segment(cache_key)
+            if cached is not None:
+                return cached
 
             try:
                 result = self.provider.synthesize(
@@ -164,9 +195,29 @@ class TtsService:
                 )
                 raise SynthesisError(f"朗读失败：{message}")
 
-            extension = _MEDIA_EXTENSIONS.get(result.media_type)
+            duration_ms = result.duration_ms
+            from_wav = wav_duration_ms(result.audio)
+            if from_wav is not None:
+                duration_ms = from_wav
+            try:
+                compressed = transcode_to_aac(result.audio)
+            except AudioProcessingError as exc:
+                message = f"音频压缩失败：{exc}"
+                logger.exception("AAC encoding failed for cache key %s", cache_key)
+                self.store.mark_segment_failed(
+                    cache_key=cache_key,
+                    engine=self.identity.engine,
+                    model=self.identity.model,
+                    voice=self.identity.voice,
+                    params_json=params_json,
+                    text=normalized,
+                    error=message,
+                )
+                raise SynthesisError(f"朗读失败：{message}") from exc
+
+            extension = _MEDIA_EXTENSIONS.get(AAC_MEDIA_TYPE)
             if extension is None:
-                message = f"不支持的音频格式：{result.media_type}"
+                message = f"不支持的音频格式：{AAC_MEDIA_TYPE}"
                 self.store.mark_segment_failed(
                     cache_key=cache_key,
                     engine=self.identity.engine,
@@ -182,7 +233,7 @@ class TtsService:
             target = self.data_dir / relative_path
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = target.with_name(target.name + ".tmp")
-            temporary.write_bytes(result.audio)
+            temporary.write_bytes(compressed)
             temporary.replace(target)
 
             self.store.mark_segment_ready(
@@ -193,12 +244,12 @@ class TtsService:
                 params_json=params_json,
                 text=normalized,
                 audio_path=relative_path.as_posix(),
-                media_type=result.media_type,
-                duration_ms=result.duration_ms,
+                media_type=AAC_MEDIA_TYPE,
+                duration_ms=duration_ms,
             )
             return SegmentAudio(
                 cache_key=cache_key,
                 path=target,
-                media_type=result.media_type,
-                duration_ms=result.duration_ms,
+                media_type=AAC_MEDIA_TYPE,
+                duration_ms=duration_ms,
             )
