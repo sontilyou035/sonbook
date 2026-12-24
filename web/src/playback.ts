@@ -29,12 +29,24 @@ export type ChapterPlayback = {
   pending: boolean
   isPlaying: boolean
   errors: Record<string, string>
+  canSkipPrevious: boolean
+  canSkipNext: boolean
   playSentence: (sentence: Sentence) => void
+  skipTo: (sentenceOrdinal: number) => void
+  skipPrevious: () => void
+  skipNext: () => void
   togglePlay: () => void
   handleTimeUpdate: () => void
   handleEnded: () => void
   handleAudioError: () => void
   handlePlaying: () => void
+}
+
+export type ChapterPlaybackOptions = {
+  playbackRate?: number
+  continuePlaying?: boolean
+  onChapterEnd?: (nextChapterOrdinal: number) => void
+  onContinuePlayingStarted?: () => void
 }
 
 function isAbortError(error: unknown): boolean {
@@ -51,9 +63,17 @@ export function useChapterPlayback(
   bookId: string | undefined,
   chapterOrdinal: number,
   chapter: Chapter | null,
+  options: ChapterPlaybackOptions = {},
 ): ChapterPlayback {
+  const {
+    playbackRate = 1,
+    continuePlaying = false,
+    onChapterEnd,
+    onContinuePlayingStarted,
+  } = options
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [activeSentenceId, setActiveSentenceId] = useState<string | null>(null)
+  const [activeOrdinal, setActiveOrdinalState] = useState<number | null>(null)
   const [pending, setPending] = useState(false)
   const [isPlaying, setIsPlaying] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -62,6 +82,12 @@ export function useChapterPlayback(
   contextRef.current = { bookId, chapterOrdinal }
   const chapterOrdinalRef = useRef(chapterOrdinal)
   chapterOrdinalRef.current = chapterOrdinal
+  const playbackRateRef = useRef(playbackRate)
+  playbackRateRef.current = playbackRate
+  const onChapterEndRef = useRef(onChapterEnd)
+  onChapterEndRef.current = onChapterEnd
+  const onContinuePlayingStartedRef = useRef(onContinuePlayingStarted)
+  onContinuePlayingStartedRef.current = onContinuePlayingStarted
 
   const sentenceIds = useMemo(() => {
     const map = new Map<number, string>()
@@ -76,6 +102,19 @@ export function useChapterPlayback(
   }, [chapter])
   const sentenceIdsRef = useRef(sentenceIds)
   sentenceIdsRef.current = sentenceIds
+  const sentenceOrdinals = useMemo(() => {
+    const ordinals: number[] = []
+    if (chapter) {
+      for (const paragraph of chapter.paragraphs) {
+        for (const sentence of paragraph.sentences) {
+          ordinals.push(sentence.ordinal)
+        }
+      }
+    }
+    return ordinals.sort((left, right) => left - right)
+  }, [chapter])
+  const sentenceOrdinalsRef = useRef(sentenceOrdinals)
+  sentenceOrdinalsRef.current = sentenceOrdinals
 
   const sessionRef = useRef(0)
   const activeOrdinalRef = useRef<number | null>(null)
@@ -86,6 +125,7 @@ export function useChapterPlayback(
   const currentBlobUrlRef = useRef<string | null>(null)
   const requestControllerRef = useRef<AbortController | null>(null)
   const prefetchRef = useRef<PrefetchEntry | null>(null)
+  const autoPlayConsumedRef = useRef<string | null>(null)
 
   function sentenceIdFor(ordinal: number): string {
     const found = sentenceIdsRef.current.get(ordinal)
@@ -97,6 +137,7 @@ export function useChapterPlayback(
 
   function setActiveOrdinal(ordinal: number | null) {
     activeOrdinalRef.current = ordinal
+    setActiveOrdinalState(ordinal)
     if (ordinal !== null) {
       positionOrdinalRef.current = ordinal
       setActiveSentenceId(sentenceIdFor(ordinal))
@@ -163,10 +204,12 @@ export function useChapterPlayback(
     clearAudioElement(audioRef.current)
     releaseCurrentBlob()
     activeOrdinalRef.current = null
+    autoPlayConsumedRef.current = null
     positionOrdinalRef.current = 0
     pendingRef.current = false
     playingRef.current = false
     setActiveSentenceId(null)
+    setActiveOrdinalState(null)
     setPending(false)
     setIsPlaying(false)
     setErrors({})
@@ -181,6 +224,37 @@ export function useChapterPlayback(
     // Reset playback whenever the chapter route changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookId, chapterOrdinal])
+
+  useEffect(() => {
+    const audio = audioRef.current
+    if (!audio) {
+      return
+    }
+    audio.playbackRate = playbackRate
+    audio.defaultPlaybackRate = playbackRate
+  }, [playbackRate])
+
+  useEffect(() => {
+    if (!continuePlaying || !bookId) {
+      return
+    }
+    if (!chapter || chapter.ordinal !== chapterOrdinal) {
+      return
+    }
+    const key = `${bookId}:${chapterOrdinal}`
+    if (autoPlayConsumedRef.current === key) {
+      return
+    }
+    const firstOrdinal = sentenceOrdinalsRef.current[0]
+    if (firstOrdinal === undefined) {
+      return
+    }
+    autoPlayConsumedRef.current = key
+    void startFromOrdinal(firstOrdinal)
+    onContinuePlayingStartedRef.current?.()
+    // Starting the next chapter is triggered once per continue-playing request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [continuePlaying, chapter, chapterOrdinal, bookId])
 
   function beginSession(): number {
     sessionRef.current += 1
@@ -309,6 +383,8 @@ export function useChapterPlayback(
     try {
       audio.src = blobUrl ?? playback.audioUrl
       audio.load()
+      audio.playbackRate = playbackRateRef.current
+      audio.defaultPlaybackRate = playbackRateRef.current
       revoke(previousBlob)
       await audio.play()
       if (session !== sessionRef.current) {
@@ -510,6 +586,39 @@ export function useChapterPlayback(
     }
   }
 
+  function skipTo(ordinal: number) {
+    if (!sentenceIdsRef.current.has(ordinal)) {
+      return
+    }
+    void startFromOrdinal(ordinal)
+  }
+
+  function skipPrevious() {
+    const current = activeOrdinalRef.current
+    if (current === null) {
+      return
+    }
+    const ordinals = sentenceOrdinalsRef.current
+    const index = ordinals.indexOf(current)
+    if (index <= 0) {
+      return
+    }
+    skipTo(ordinals[index - 1])
+  }
+
+  function skipNext() {
+    const current = activeOrdinalRef.current
+    if (current === null) {
+      return
+    }
+    const ordinals = sentenceOrdinalsRef.current
+    const index = ordinals.indexOf(current)
+    if (index === -1 || index >= ordinals.length - 1) {
+      return
+    }
+    skipTo(ordinals[index + 1])
+  }
+
   function handleTimeUpdate() {
     const audio = audioRef.current
     const current = currentBlockRef.current
@@ -547,6 +656,9 @@ export function useChapterPlayback(
       currentBlockRef.current = null
       setActiveOrdinal(null)
       positionOrdinalRef.current = 0
+      if (current.chapterEnd && current.nextChapterOrdinal !== null) {
+        onChapterEndRef.current?.(current.nextChapterOrdinal)
+      }
       return
     }
     void advanceToNext(current, session)
@@ -568,15 +680,26 @@ export function useChapterPlayback(
     setActiveOrdinal(null)
   }
 
+  const activeIndex =
+    activeOrdinal === null ? -1 : sentenceOrdinals.indexOf(activeOrdinal)
+  const canSkipPrevious = activeIndex > 0
+  const canSkipNext =
+    activeIndex >= 0 && activeIndex < sentenceOrdinals.length - 1
+
   return {
     audioRef,
     activeSentenceId,
     pending,
     isPlaying,
     errors,
+    canSkipPrevious,
+    canSkipNext,
     playSentence: (sentence: Sentence) => {
       void startFromOrdinal(sentence.ordinal)
     },
+    skipTo,
+    skipPrevious,
+    skipNext,
     togglePlay,
     handleTimeUpdate,
     handleEnded,
