@@ -29,6 +29,21 @@ CREATE TABLE IF NOT EXISTS chapters (
     sentence_count INTEGER NOT NULL,
     PRIMARY KEY (book_id, ordinal)
 );
+
+CREATE TABLE IF NOT EXISTS segments (
+    cache_key TEXT PRIMARY KEY,
+    engine TEXT NOT NULL,
+    model TEXT NOT NULL,
+    voice TEXT NOT NULL,
+    params_json TEXT NOT NULL,
+    text TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'generating', 'ready', 'failed')),
+    audio_path TEXT,
+    media_type TEXT,
+    duration_ms INTEGER,
+    error TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -179,3 +194,102 @@ class Store:
                 (book_id, ordinal),
             ).fetchone()
         return dict(row) if row is not None else None
+
+    def get_segment(self, cache_key: str) -> dict | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM segments WHERE cache_key = ?", (cache_key,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def mark_segment_ready(
+        self,
+        *,
+        cache_key: str,
+        engine: str,
+        model: str,
+        voice: str,
+        params_json: str,
+        text: str,
+        audio_path: str,
+        media_type: str,
+        duration_ms: int,
+    ) -> None:
+        updated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO segments (
+                    cache_key, engine, model, voice, params_json, text, status,
+                    audio_path, media_type, duration_ms, error, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, NULL, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    engine = excluded.engine,
+                    model = excluded.model,
+                    voice = excluded.voice,
+                    params_json = excluded.params_json,
+                    text = excluded.text,
+                    status = 'ready',
+                    audio_path = excluded.audio_path,
+                    media_type = excluded.media_type,
+                    duration_ms = excluded.duration_ms,
+                    error = NULL,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cache_key,
+                    engine,
+                    model,
+                    voice,
+                    params_json,
+                    text,
+                    audio_path,
+                    media_type,
+                    duration_ms,
+                    updated_at,
+                ),
+            )
+
+    def mark_segment_failed(
+        self,
+        *,
+        cache_key: str,
+        engine: str,
+        model: str,
+        voice: str,
+        params_json: str,
+        text: str,
+        error: str,
+    ) -> None:
+        updated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO segments (
+                    cache_key, engine, model, voice, params_json, text, status,
+                    audio_path, media_type, duration_ms, error, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'failed', NULL, NULL, NULL, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    engine = excluded.engine,
+                    model = excluded.model,
+                    voice = excluded.voice,
+                    params_json = excluded.params_json,
+                    text = excluded.text,
+                    status = 'failed',
+                    audio_path = NULL,
+                    media_type = NULL,
+                    duration_ms = NULL,
+                    error = excluded.error,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cache_key,
+                    engine,
+                    model,
+                    voice,
+                    params_json,
+                    text,
+                    error,
+                    updated_at,
+                ),
+            )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -24,8 +25,9 @@ def _free_port() -> int:
 class SonbookServer:
     """A real Sonbook server process with its own data directory."""
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, env: dict[str, str] | None = None) -> None:
         self.data_dir = data_dir
+        self.extra_env = dict(env or {})
         self.proc: subprocess.Popen[str] | None = None
         self.base_url: str | None = None
         self.port = _free_port()
@@ -37,6 +39,10 @@ class SonbookServer:
         env["SONBOOK_HOST"] = "127.0.0.1"
         env["SONBOOK_PORT"] = str(self.port)
         env["PYTHONUNBUFFERED"] = "1"
+        # Automated tests never load the real Kokoro model.
+        env["SONBOOK_TTS_PROVIDER"] = "stub"
+        env["SONBOOK_STUB_TTS_DURATION_MS"] = "1000"
+        env.update(self.extra_env)
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "sonbook"],
             cwd=REPO_ROOT,
@@ -94,12 +100,14 @@ class SonbookServer:
 
 
 @pytest.fixture
-def server_factory(tmp_path: Path) -> Callable[[Path | None], SonbookServer]:
+def server_factory(tmp_path: Path) -> Callable[..., SonbookServer]:
     created: list[SonbookServer] = []
 
-    def start(data_dir: Path | None = None) -> SonbookServer:
+    def start(
+        data_dir: Path | None = None, env: dict[str, str] | None = None
+    ) -> SonbookServer:
         directory = data_dir if data_dir is not None else tmp_path / f"data-{len(created)}"
-        server = SonbookServer(directory).start()
+        server = SonbookServer(directory, env=env).start()
         created.append(server)
         return server
 
@@ -149,3 +157,23 @@ def wait_for_import() -> Callable[..., dict]:
         raise AssertionError(f"book {book_id} was still importing; last={last!r}")
 
     return _wait
+
+
+STUB_TTS_LOG = "stub-tts-calls.jsonl"
+
+
+@pytest.fixture
+def tts_calls() -> Callable[[Path], list[dict]]:
+    """Read the stub TTS provider's call log for the test-only observability."""
+
+    def _read(data_dir: Path) -> list[dict]:
+        path = Path(data_dir) / STUB_TTS_LOG
+        if not path.is_file():
+            return []
+        return [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    return _read

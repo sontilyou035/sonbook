@@ -6,13 +6,14 @@ import shutil
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .epub import EpubError, EpubInfo, inspect_epub
 from .importer import ImportWorker
 from .store import Store
+from .tts import CACHE_KEY_PATTERN, SynthesisError
 
 router = APIRouter(prefix="/api")
 
@@ -153,7 +154,19 @@ def list_chapters(request: Request, book_id: str) -> dict:
 def get_chapter(request: Request, book_id: str, ordinal: int) -> dict:
     store = _store(request)
     book = _get_book_or_404(store, book_id)
-    chapter = store.get_chapter(book_id, ordinal)
+    chapter, content = _read_chapter(request, store, book, ordinal)
+    return {
+        "bookId": book_id,
+        "ordinal": chapter["ordinal"],
+        "title": content.get("title", chapter["title"]),
+        "paragraphs": content.get("paragraphs", []),
+    }
+
+
+def _read_chapter(
+    request: Request, store: Store, book: dict, ordinal: int
+) -> tuple[dict, dict]:
+    chapter = store.get_chapter(book["id"], ordinal)
     if chapter is None:
         if book["status"] == "importing":
             raise HTTPException(status_code=409, detail="这本书还在准备中，请稍后再试")
@@ -165,9 +178,90 @@ def get_chapter(request: Request, book_id: str, ordinal: int) -> dict:
         content = json.loads(content_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="章节内容损坏，无法读取") from exc
+    return chapter, content
+
+
+@router.get("/books/{book_id}/chapters/{ordinal}/playback")
+def get_playback(
+    request: Request,
+    book_id: str,
+    ordinal: int,
+    from_sentence: int = Query(0, alias="from", ge=0),
+) -> dict:
+    store = _store(request)
+    book = _get_book_or_404(store, book_id)
+    _chapter, content = _read_chapter(request, store, book, ordinal)
+    sentences = [
+        sentence
+        for paragraph in content.get("paragraphs", [])
+        for sentence in paragraph.get("sentences", [])
+    ]
+    index = next(
+        (
+            position
+            for position, sentence in enumerate(sentences)
+            if sentence.get("ordinal") == from_sentence
+        ),
+        None,
+    )
+    if index is None:
+        raise HTTPException(status_code=404, detail="找不到这个句子")
+    target = sentences[index]
+    try:
+        segment = request.app.state.tts.synthesize_sentence(target.get("text", ""))
+    except SynthesisError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    next_sentence = sentences[index + 1] if index + 1 < len(sentences) else None
+    chapter_end = next_sentence is None
+    next_chapter = next(
+        (
+            chapter["ordinal"]
+            for chapter in store.list_chapters(book_id)
+            if chapter["ordinal"] > ordinal
+        ),
+        None,
+    )
     return {
         "bookId": book_id,
-        "ordinal": chapter["ordinal"],
-        "title": content.get("title", chapter["title"]),
-        "paragraphs": content.get("paragraphs", []),
+        "chapterOrdinal": ordinal,
+        "sentenceId": target.get("id"),
+        "audioUrl": f"/api/audio/{segment.cache_key}",
+        "mediaType": segment.media_type,
+        "durationMs": segment.duration_ms,
+        "timeline": [
+            {
+                "sentenceOrdinal": target["ordinal"],
+                "startMs": 0,
+                "endMs": segment.duration_ms,
+            }
+        ],
+        "next": (
+            {"sentenceOrdinal": next_sentence["ordinal"], "offsetMs": 0}
+            if next_sentence is not None
+            else None
+        ),
+        "chapterEnd": chapter_end,
+        "nextChapterOrdinal": next_chapter,
     }
+
+
+@router.get("/audio/{cache_key}")
+def get_audio(request: Request, cache_key: str) -> FileResponse:
+    if CACHE_KEY_PATTERN.fullmatch(cache_key) is None:
+        raise HTTPException(status_code=404, detail="找不到这段音频")
+    segment = _store(request).get_segment(cache_key)
+    if (
+        segment is None
+        or segment["status"] != "ready"
+        or not segment["audio_path"]
+    ):
+        raise HTTPException(status_code=404, detail="找不到这段音频")
+    audio_path = request.app.state.data_dir / segment["audio_path"]
+    if not audio_path.is_file():
+        raise HTTPException(status_code=404, detail="找不到这段音频")
+    return FileResponse(
+        audio_path,
+        media_type=segment["media_type"] or "audio/wav",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
