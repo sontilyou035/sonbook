@@ -1,0 +1,11 @@
+{
+  "name": "sonbook",
+  "private": true,
+  "scripts": {
+    "build:web": "pnpm --dir web build",
+    "test:e2e": "pnpm --dir web build && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

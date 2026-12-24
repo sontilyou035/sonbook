@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import threading
+from pathlib import Path
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from .epub import EpubError, EpubInfo, inspect_epub
+from .importer import ImportWorker
+from .store import Store
+
+router = APIRouter(prefix="/api")
+
+
+def _store(request: Request) -> Store:
+    return request.app.state.store
+
+
+def _book_public(book: dict) -> dict:
+    cover_url = f"/api/books/{book['id']}/cover" if book["cover_path"] else None
+    return {
+        "id": book["id"],
+        "title": book["title"],
+        "author": book["author"],
+        "coverUrl": cover_url,
+        "status": book["status"],
+        "error": book["error"],
+        "chapterCount": book["chapter_count"],
+    }
+
+
+def _get_book_or_404(store: Store, book_id: str) -> dict:
+    book = store.get_book(book_id)
+    if book is None:
+        raise HTTPException(status_code=404, detail="找不到这本书")
+    return book
+
+
+@router.get("/health")
+def health() -> dict:
+    return {"status": "ok"}
+
+
+@router.get("/books")
+def list_books(request: Request) -> dict:
+    return {"books": [_book_public(book) for book in _store(request).list_books()]}
+
+
+@router.get("/books/{book_id}")
+def get_book(request: Request, book_id: str) -> dict:
+    return _book_public(_get_book_or_404(_store(request), book_id))
+
+
+@router.post("/books")
+async def upload_book(request: Request, file: UploadFile = File(...)) -> JSONResponse:
+    filename = file.filename or ""
+    if not filename.lower().endswith(".epub"):
+        raise HTTPException(status_code=415, detail="只支持 EPUB 文件（.epub）")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="文件是空的，无法导入")
+
+    fallback_title = Path(filename).stem.strip() or "未命名书籍"
+    try:
+        info = await run_in_threadpool(inspect_epub, data, fallback_title)
+    except EpubError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    state = request.app.state
+    try:
+        public, status_code = await run_in_threadpool(
+            _register_upload,
+            state.store,
+            state.worker,
+            state.data_dir,
+            state.upload_lock,
+            data,
+            info,
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail="无法保存上传的文件") from exc
+    return JSONResponse(content=public, status_code=status_code)
+
+
+def _register_upload(
+    store: Store,
+    worker: ImportWorker,
+    data_dir: Path,
+    upload_lock: threading.Lock,
+    data: bytes,
+    info: EpubInfo,
+) -> tuple[dict, int]:
+    digest = hashlib.sha256(data).hexdigest()
+    with upload_lock:
+        existing = store.find_book_by_hash(digest)
+        if existing is not None and existing["status"] != "failed":
+            return _book_public(existing), 200
+        if existing is not None:
+            store.delete_book(existing["id"])
+            shutil.rmtree(data_dir / "books" / existing["id"], ignore_errors=True)
+
+        book_id = digest[:16]
+        book_dir = data_dir / "books" / book_id
+        shutil.rmtree(book_dir, ignore_errors=True)
+        book_dir.mkdir(parents=True, exist_ok=True)
+        (book_dir / "source.epub").write_bytes(data)
+        store.insert_book(book_id, info.title, info.author, digest)
+        book = store.get_book(book_id)
+        assert book is not None
+        public = _book_public(book)
+    worker.enqueue(book_id)
+    return public, 201
+
+
+@router.get("/books/{book_id}/cover")
+def get_cover(request: Request, book_id: str) -> FileResponse:
+    store = _store(request)
+    book = _get_book_or_404(store, book_id)
+    if not book["cover_path"]:
+        raise HTTPException(status_code=404, detail="这本书没有封面")
+    cover_path = request.app.state.data_dir / book["cover_path"]
+    if not cover_path.is_file():
+        raise HTTPException(status_code=404, detail="封面文件不存在")
+    return FileResponse(
+        cover_path, media_type=book["cover_media_type"] or "application/octet-stream"
+    )
+
+
+@router.get("/books/{book_id}/chapters")
+def list_chapters(request: Request, book_id: str) -> dict:
+    store = _store(request)
+    _get_book_or_404(store, book_id)
+    return {
+        "chapters": [
+            {
+                "ordinal": chapter["ordinal"],
+                "title": chapter["title"],
+                "paragraphCount": chapter["paragraph_count"],
+                "sentenceCount": chapter["sentence_count"],
+            }
+            for chapter in store.list_chapters(book_id)
+        ]
+    }
+
+
+@router.get("/books/{book_id}/chapters/{ordinal}")
+def get_chapter(request: Request, book_id: str, ordinal: int) -> dict:
+    store = _store(request)
+    book = _get_book_or_404(store, book_id)
+    chapter = store.get_chapter(book_id, ordinal)
+    if chapter is None:
+        if book["status"] == "importing":
+            raise HTTPException(status_code=409, detail="这本书还在准备中，请稍后再试")
+        if book["status"] == "failed":
+            raise HTTPException(status_code=409, detail=f"这本书导入失败：{book['error']}")
+        raise HTTPException(status_code=404, detail="找不到这一章")
+    content_path = request.app.state.data_dir / chapter["content_path"]
+    try:
+        content = json.loads(content_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="章节内容损坏，无法读取") from exc
+    return {
+        "bookId": book_id,
+        "ordinal": chapter["ordinal"],
+        "title": content.get("title", chapter["title"]),
+        "paragraphs": content.get("paragraphs", []),
+    }
