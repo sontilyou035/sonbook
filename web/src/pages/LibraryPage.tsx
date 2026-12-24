@@ -8,7 +8,7 @@ import {
 import { Link } from 'react-router-dom'
 
 import { describeError, listBooks, uploadBook } from '../api'
-import type { Book } from '../types'
+import type { Book, BookProgress } from '../types'
 
 function statusLabel(book: Book): string {
   if (book.status === 'ready') {
@@ -18,6 +18,15 @@ function statusLabel(book: Book): string {
     return '导入失败'
   }
   return '准备中…'
+}
+
+function progressLabel(progress: BookProgress): string {
+  if (progress.chapterOrdinal === null || progress.sentenceOrdinal === null) {
+    return '尚未开始听'
+  }
+  const chapter =
+    progress.chapterTitle ?? `第 ${progress.chapterOrdinal + 1} 章`
+  return `上次听到：${chapter} · 第 ${progress.sentenceOrdinal + 1} 句`
 }
 
 function BookCover({ book }: { book: Book }) {
@@ -209,6 +218,9 @@ function BookCardContent({ book }: { book: Book }) {
         </div>
         {book.status === 'failed' && book.error ? (
           <p className="book-error">{book.error}</p>
+        ) : null}
+        {book.status === 'ready' ? (
+          <p className="book-progress">{progressLabel(book.progress)}</p>
         ) : null}
       </div>
     </>

@@ -1,4 +1,10 @@
-import type { Book, Chapter, ChapterSummary, Playback } from './types'
+import type {
+  Book,
+  BookProgress,
+  Chapter,
+  ChapterSummary,
+  Playback,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -53,6 +59,35 @@ export async function listBooks(): Promise<Book[]> {
 
 export async function getBook(bookId: string): Promise<Book> {
   return getJson<Book>(`/api/books/${encodeURIComponent(bookId)}`)
+}
+
+export async function getProgress(bookId: string): Promise<BookProgress> {
+  return getJson<BookProgress>(
+    `/api/books/${encodeURIComponent(bookId)}/progress`,
+  )
+}
+
+export async function saveProgress(
+  bookId: string,
+  progress: {
+    chapterOrdinal: number
+    sentenceOrdinal: number
+    offsetMs: number
+  },
+  options: { keepalive?: boolean } = {},
+): Promise<BookProgress> {
+  return getJson<BookProgress>(
+    `/api/books/${encodeURIComponent(bookId)}/progress`,
+    {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(progress),
+      keepalive: options.keepalive,
+    },
+  )
 }
 
 export async function getChapter(

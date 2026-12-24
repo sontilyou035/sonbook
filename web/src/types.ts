@@ -1,5 +1,14 @@
 export type BookStatus = 'importing' | 'ready' | 'failed'
 
+export interface BookProgress {
+  bookId: string
+  chapterOrdinal: number | null
+  chapterTitle: string | null
+  sentenceOrdinal: number | null
+  offsetMs: number | null
+  updatedAt: string | null
+}
+
 export interface Book {
   id: string
   title: string
@@ -8,6 +17,7 @@ export interface Book {
   status: BookStatus
   error: string | null
   chapterCount: number
+  progress: BookProgress
 }
 
 export interface Sentence {
