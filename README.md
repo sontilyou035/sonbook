@@ -1,6 +1,6 @@
 # Sonbook
 
-只给自己用的本地 EPUB 听书器。当前版本（ticket 03）在阅读页点任意句子，用本机的 Kokoro v1.1-zh 合成并缓存后播放，播放中的句子显示跟读高亮；合成失败时显示句子级错误并可重试。目录导航、插图、脚注、连续播放、进度和阅读偏好留给后续 ticket。
+只给自己用的本地 EPUB 听书器。当前版本（ticket 02 + 03）可以完成真实样书的阅读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持；在阅读页点任意句子，用本机的 Kokoro v1.1-zh 合成并缓存后播放，播放中的句子显示跟读高亮，合成失败时显示句子级错误并可重试。连续播放、进度续听和后台预生成留给后续 ticket。
 
 ## 环境
 
@@ -39,7 +39,7 @@ pnpm --dir web build
 
 服务没有登录或口令，只应在本机/局域网使用，不要把端口映射到公网。按 `Ctrl+C` 停止服务；不会安装开机自启，也不会在停止后留下后台进程。
 
-数据都在仓库根的 `data/` 里（SQLite、每本书的章节 JSON、封面、原始 EPUB、模型和音频缓存）。备份就是拷贝这个目录。`data/` 已被 git 忽略。删除 `data/` 会清空书库和已生成的音频。
+数据都在仓库根的 `data/` 里（SQLite、每本书的章节 JSON、封面、插图、原始 EPUB、模型和音频缓存）。备份就是拷贝这个目录。`data/` 已被 git 忽略。删除 `data/` 会清空书库和已生成的音频。
 
 ### 本地朗读模型
 
@@ -78,7 +78,7 @@ SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` 会先构建前端再运行 Playwright。E2E 通过 `Sonbook.command`（即 `./sonbook`）启动真实服务，所以请先完成上面的依赖安装。E2E 同样自动配置 stub TTS：固定 2 秒音频，并让“然后离开了。”这一句第一次合成失败，用来覆盖错误提示和重试。浏览器测试的 fixture 在 `tests/fixtures/`，用 `tests/fixtures/build_fixtures.py` 重新生成（生成结果已提交）。
+`pnpm test:e2e` 会先构建前端再运行 Playwright。E2E 通过 `Sonbook.command`（即 `./sonbook`）启动真实服务，所以请先完成上面的依赖安装。E2E 同样自动配置 stub TTS：固定 2 秒音频，并让“然后离开了。”这一句第一次合成失败，用来覆盖错误提示和重试。浏览器测试的 fixture 在 `tests/fixtures/`，用 `tests/fixtures/build_fixtures.py` 重新生成（生成结果已提交）。其中 `toc-grouped.epub` 覆盖目录分组，`illustrated.epub` 覆盖插图和脚注；后端测试还会用仓库根的样书《疗愈的饮食与断食.epub》验证真实目录、插图和脚注。
 
 真实 Kokoro 不进自动测试，用样书手动冒烟：
 
@@ -93,11 +93,14 @@ SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
 - 书 → 章节 → 段落 → 句子，句子在服务端切分一次并落盘。
 - 句子 ID 形如 `{bookId}:{chapterOrdinal}:{sentenceOrdinal}`，句序号在一章内从 0 开始；章节序号从 0 开始。
 - 每个句子带 `startOffset`/`endOffset`，相对所属段落的 `text`。
-- 章节 JSON 存在 `data/books/<bookId>/chapters/<ordinal>.json`，SQLite 只存索引和状态。
-- ticket 01 把 EPUB spine 里的每个 XHTML 文档作为一章；按原书目录分组是 ticket 02 的工作。
+- 章节按 EPUB 自己的目录（NCX）分组：目录的一项是一章，标题段之间的 spine 文档归入前面那一章；标题取自目录；第一个目录项之前的文档（如只含封面的 titlepage）不成为章节。没有可用目录时回退为每个 spine 文档一章；EPUB 3 的 nav 目录尚未支持。
+- 章节 JSON 存在 `data/books/<bookId>/chapters/<ordinal>.json`，SQLite 只存索引和状态。章节同时带 `paragraphs`（段落与句子）和 `blocks`（按阅读顺序排列的段落/插图引用）；插图引用在落盘时指向 `data/books/<bookId>/images/` 里的文件，API 返回 `/api/books/{bookId}/images/{name}`。
+- 插图按内容哈希命名并去重；`alt` 取自 EPUB。正文中的行内插图会把所在文字块在插图位置分成前后两段，以保持阅读顺序。
+- 脚注链接只保留链接里的文字（如 `[1]`）和脚注段落文字；阅读页把它们渲染成普通文字，不生成可跳转的链接。
 - 书导入后不可变；重复上传按源文件 SHA-256 去重；损坏或不支持的文件返回明确错误，已导入的书不受影响。
 - 句子音频按缓存键（引擎、模型、音色、合成参数和规整后的文本）落在 `data/audio/<哈希前两位>/<哈希>.wav`，缓存记录在 SQLite 的 `segments` 表；同一句再次播放不会重新合成，合成失败会记录状态并在下次请求时重试。
 - 生产路径只调用本机 Kokoro；仓库里没有任何云端 TTS 调用。
+- ticket 01 导入的旧书没有按目录重新分组；它们仍按当时的 spine 文档显示章节。重新导入同一文件会按哈希去重，不会自动迁移；需要新分组时请删除对应数据后重新上传。
 
 ## 目录结构
 
@@ -110,12 +113,12 @@ pytest.ini
 src/sonbook/
   __main__.py           # 启动 uvicorn，读取环境变量
   app.py                # create_app：数据目录、后台导入 worker、静态前端托管
-  api.py                # /api 路由与上传/书库/章节接口
+  api.py                # /api 路由与上传/书库/章节/插图接口
   store.py              # SQLite 索引与状态
-  importer.py           # 后台导入线程：解析 EPUB、写章节 JSON 和封面
-  epub.py               # EPUB 校验与解析、段落/章节标题提取
+  importer.py           # 后台导入线程：解析 EPUB、写章节 JSON、插图和封面
+  epub.py               # EPUB 校验与解析、NCX 目录分组、段落与插图提取
   sentences.py          # 句子边界规则
-  models.py             # 句子/段落/章节模型
+  models.py             # 句子/段落/章节与段落块/插图块模型
   tts.py                # provider 接口、文本规整、分段缓存与 TtsService
   tts_providers.py      # 本地 Kokoro provider 和确定性的测试 stub
   audio.py              # 把采样写成 WAV
@@ -125,16 +128,17 @@ e2e/                    # Playwright 浏览器测试
 playwright.config.ts
 ```
 
-## 本 ticket 的 API
+## API
 
 - `GET /api/health`
 - `POST /api/books`（multipart，字段名 `file`）：新书返回 201 + 状态 `importing`；重复返回 200 + 已有书；不支持的文件 415；损坏的文件 400
 - `GET /api/books`
 - `GET /api/books/{id}`
 - `GET /api/books/{id}/cover`
+- `GET /api/books/{id}/images/{name}`
 - `GET /api/books/{id}/chapters`
 - `GET /api/books/{id}/chapters/{ordinal}`
 - `GET /api/books/{id}/chapters/{ordinal}/playback?from={sentenceOrdinal}`：按需合成（或复用缓存）该句，返回 `audioUrl`、单句 `timeline`、`next`、`chapterEnd` 和 `nextChapterOrdinal`；ticket 04 会在同一个接口上增加播放块和时间线
 - `GET /api/audio/{cacheKey}`：返回缓存的分段音频，带长期缓存头
 
-导入在后台线程完成，`GET /api/books/{id}` 的 `status` 从 `importing` 变为 `ready`，失败时变为 `failed` 并带 `error`。章节接口返回段落和句子，供后续 ticket 的跟读高亮、点句播放和续听使用。
+导入在后台线程完成，`GET /api/books/{id}` 的 `status` 从 `importing` 变为 `ready`，失败时变为 `failed` 并带 `error`。`GET /api/books/{id}/chapters` 是按目录排列的章节列表（即目录）；章节接口返回段落、句子和按顺序混排段落/插图的 `blocks`，供后续 ticket 的跟读高亮、点句播放和续听使用。

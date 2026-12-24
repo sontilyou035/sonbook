@@ -21,6 +21,17 @@ async function openFirstBook(page: Page, app: { url: string }) {
   ).toBeVisible()
 }
 
+async function openBook(
+  page: Page,
+  app: { url: string },
+  fixtureName: string,
+  bookTitle: string,
+) {
+  await page.goto(app.url)
+  await page.locator(uploadInput).setInputFiles(fixture(fixtureName))
+  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
+}
+
 function sentence(page: Page, text: string) {
   return page.getByText(text, { exact: true })
 }
@@ -158,4 +169,88 @@ test('合成失败时针对该句显示错误，重试后可播放', async ({ ap
     )
     .toBeGreaterThan(0.1)
   expect(stubSynthCount(app.dataDir, '然后离开了。')).toBe(2)
+})
+
+test('合并后的目录阅读页里，点句播放针对当前章节', async ({ app, page }) => {
+  await openBook(page, app, 'toc-grouped.epub', '目录分组之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+
+  await page.getByRole('button', { name: '目录' }).click()
+  const toc = page.getByRole('navigation', { name: '目录' })
+  await toc.getByRole('link', { name: '第二章 收尾' }).click()
+  await expect(page).toHaveURL(/\/chapters\/1$/)
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第二章 收尾' }),
+  ).toBeVisible()
+
+  const [playback] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return (
+        url.pathname.endsWith('/chapters/1/playback') &&
+        url.searchParams.get('from') === '0'
+      )
+    }),
+    sentence(page, '第二章内容。').click(),
+  ])
+  expect(playback.status()).toBe(200)
+  const body = (await playback.json()) as {
+    chapterOrdinal: number
+    sentenceId: string
+  }
+  expect(body.chapterOrdinal).toBe(1)
+  expect(body.sentenceId.endsWith(':1:0')).toBe(true)
+  await expect(sentence(page, '第二章内容。')).toHaveAttribute(
+    'data-reading',
+    'true',
+  )
+  await expect
+    .poll(() =>
+      audio(page).evaluate((element) => (element as HTMLAudioElement).currentTime),
+    )
+    .toBeGreaterThan(0.2)
+
+  await page.getByRole('button', { name: '目录' }).click()
+  await expect(toc.getByRole('link', { name: '第二章 收尾' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+})
+
+test('带插图的阅读页里，点句播放不破坏插图', async ({ app, page }) => {
+  await openBook(page, app, 'illustrated.epub', '图文之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '图文一章' }),
+  ).toBeVisible()
+  const image = page.getByRole('img', { name: '示意图一' })
+  await expect(image).toBeVisible()
+  await expect
+    .poll(() =>
+      image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0)
+
+  const [playback] = await Promise.all([
+    playbackResponse(page, 0),
+    sentence(page, '段落文字。').click(),
+  ])
+  expect(playback.status()).toBe(200)
+  await expect(sentence(page, '段落文字。')).toHaveAttribute(
+    'data-reading',
+    'true',
+  )
+  await expect
+    .poll(() =>
+      audio(page).evaluate((element) => (element as HTMLAudioElement).currentTime),
+    )
+    .toBeGreaterThan(0.2)
+  await expect(page).toHaveURL(/\/chapters\/0$/)
+  await expect(image).toBeVisible()
+  await expect
+    .poll(() =>
+      image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+    )
+    .toBeGreaterThan(0)
 })

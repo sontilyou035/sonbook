@@ -1,4 +1,4 @@
-import type { Book, Chapter, Playback } from './types'
+import type { Book, Chapter, ChapterSummary, Playback } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -74,6 +74,13 @@ export async function getPlayback(
     `/api/books/${encodeURIComponent(bookId)}/chapters/${chapterOrdinal}/playback?from=${sentenceOrdinal}`,
     { cache: 'no-store', signal },
   )
+}
+
+export async function listChapters(bookId: string): Promise<ChapterSummary[]> {
+  const data = await getJson<{ chapters: ChapterSummary[] }>(
+    `/api/books/${encodeURIComponent(bookId)}/chapters`,
+  )
+  return data.chapters
 }
 
 export async function uploadBook(

@@ -24,11 +24,33 @@ export interface Paragraph {
   sentences: Sentence[]
 }
 
+export interface ParagraphBlock {
+  type: 'paragraph'
+  paragraphOrdinal: number
+}
+
+export interface ImageBlock {
+  type: 'image'
+  src: string
+  alt: string
+  mediaType: string
+}
+
+export type ChapterBlock = ParagraphBlock | ImageBlock
+
+export interface ChapterSummary {
+  ordinal: number
+  title: string
+  paragraphCount: number
+  sentenceCount: number
+}
+
 export interface Chapter {
   bookId: string
   ordinal: number
   title: string
   paragraphs: Paragraph[]
+  blocks: ChapterBlock[]
 }
 
 export interface PlaybackTimelineEntry {

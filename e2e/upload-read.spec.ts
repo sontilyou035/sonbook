@@ -40,7 +40,7 @@ test('上传 EPUB 后，书库显示封面和书名，并能打开章节纵向�
   await expect(page.getByRole('link', { name: '打开《测试之书》' })).toBeVisible()
 
   await firstBook.click()
-  await expect(page).toHaveURL(/\/books\/[0-9a-f]+$/)
+  await expect(page).toHaveURL(/\/books\/[0-9a-f]+\/chapters\/0$/)
   await expect(
     page.getByRole('heading', { level: 1, name: '第一章 开始' }),
   ).toBeVisible()
