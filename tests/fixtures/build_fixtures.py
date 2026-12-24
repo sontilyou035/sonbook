@@ -52,54 +52,65 @@ def make_cover_png(width: int, height: int, top: tuple[int, int, int], bottom: t
 
 def chapter_xhtml(title: str, paragraphs: list[str]) -> bytes:
     body = "".join(f"<p>{html.escape(paragraph)}</p>" for paragraph in paragraphs)
+    return xhtml_document(title, f"<h1>{html.escape(title)}</h1>{body}")
+
+
+def xhtml_document(title: str, body: str) -> bytes:
     return (
         XHTML_HEAD.format(title=html.escape(title))
-        + f"<h1>{html.escape(title)}</h1>{body}\n  </body>\n</html>\n"
+        + f"{body}\n  </body>\n</html>\n"
     ).encode("utf-8")
 
 
-def build_epub(
+def build_epub_from_parts(
     path: Path,
+    *,
     title: str,
     author: str,
-    chapters: list[dict[str, object]],
+    uid: str,
+    spine: list[str],
+    toc: list[tuple[str, str]],
+    documents: dict[str, bytes],
+    images: dict[str, bytes] | None = None,
     cover_png: bytes | None = None,
-    uid: str = "sonbook-test-book",
 ) -> None:
-    chapter_items: list[str] = []
-    chapter_spine: list[str] = []
-    nav_points: list[str] = []
+    manifest: list[str] = []
     extra_files: list[tuple[str, bytes]] = []
+    document_ids: dict[str, str] = {}
 
-    for index, chapter in enumerate(chapters, start=1):
-        item_id = f"chapter{index}"
-        href = f"chapter{index}.xhtml"
-        chapter_items.append(
-            f'<item id="{item_id}" href="{href}" media-type="application/xhtml+xml"/>'
+    if cover_png is not None:
+        manifest.append('<item id="cover-image" href="cover.png" media-type="image/png"/>')
+        extra_files.append(("cover.png", cover_png))
+
+    for index, (href, data) in enumerate(documents.items(), start=1):
+        item_id = f"document{index}"
+        document_ids[href] = item_id
+        manifest.append(
+            f'<item id="{item_id}" href="{html.escape(href)}" media-type="application/xhtml+xml"/>'
         )
-        chapter_spine.append(f'<itemref idref="{item_id}"/>')
-        chapter_title = str(chapter["title"])
-        nav_points.append(
-            f'<navPoint id="navPoint-{index}" playOrder="{index}">'
-            f"<navLabel><text>{html.escape(chapter_title)}</text></navLabel>"
-            f'<content src="{href}"/></navPoint>'
-        )
-        raw = chapter.get("raw_xhtml")
-        if raw is not None:
-            data = raw if isinstance(raw, bytes) else str(raw).encode("utf-8")
-        else:
-            data = chapter_xhtml(chapter_title, list(chapter.get("paragraphs", [])))
         extra_files.append((href, data))
 
-    manifest = [
-        '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
-        *chapter_items,
-    ]
-    cover_meta = ""
-    if cover_png is not None:
-        manifest.insert(0, '<item id="cover-image" href="cover.png" media-type="image/png"/>')
-        cover_meta = '<meta name="cover" content="cover-image"/>'
-        extra_files.append(("cover.png", cover_png))
+    for index, (href, data) in enumerate((images or {}).items(), start=1):
+        manifest.append(
+            f'<item id="image{index}" href="{html.escape(href)}" media-type="image/png"/>'
+        )
+        extra_files.append((href, data))
+
+    manifest.append('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>')
+
+    chapter_spine: list[str] = []
+    for href in spine:
+        chapter_spine.append(f'<itemref idref="{document_ids[href]}"/>')
+
+    nav_points: list[str] = []
+    for index, (label, href) in enumerate(toc, start=1):
+        nav_points.append(
+            f'<navPoint id="navPoint-{index}" playOrder="{index}">'
+            f"<navLabel><text>{html.escape(label)}</text></navLabel>"
+            f'<content src="{html.escape(href)}"/></navPoint>'
+        )
+
+    cover_meta = '<meta name="cover" content="cover-image"/>' if cover_png is not None else ""
 
     opf = f"""<?xml version='1.0' encoding='utf-8'?>
 <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="2.0">
@@ -139,6 +150,40 @@ def build_epub(
         archive.writestr("toc.ncx", ncx)
         for name, data in extra_files:
             archive.writestr(name, data)
+
+
+def build_epub(
+    path: Path,
+    title: str,
+    author: str,
+    chapters: list[dict[str, object]],
+    cover_png: bytes | None = None,
+    uid: str = "sonbook-test-book",
+) -> None:
+    documents: dict[str, bytes] = {}
+    spine: list[str] = []
+    toc: list[tuple[str, str]] = []
+    for index, chapter in enumerate(chapters, start=1):
+        href = f"chapter{index}.xhtml"
+        chapter_title = str(chapter["title"])
+        raw = chapter.get("raw_xhtml")
+        if raw is not None:
+            data = raw if isinstance(raw, bytes) else str(raw).encode("utf-8")
+        else:
+            data = chapter_xhtml(chapter_title, list(chapter.get("paragraphs", [])))
+        documents[href] = data
+        spine.append(href)
+        toc.append((chapter_title, href))
+    build_epub_from_parts(
+        path,
+        title=title,
+        author=author,
+        uid=uid,
+        spine=spine,
+        toc=toc,
+        documents=documents,
+        cover_png=cover_png,
+    )
 
 
 def main() -> None:
@@ -194,6 +239,56 @@ def main() -> None:
                 ),
             }
         ],
+    )
+    build_epub_from_parts(
+        FIXTURE_DIR / "toc-grouped.epub",
+        title="目录分组之书",
+        author="目录作者",
+        uid="sonbook-toc-grouped",
+        spine=["part1.xhtml", "part2.xhtml", "part3.xhtml"],
+        toc=[
+            ("第一章 开篇", "part1.xhtml"),
+            ("第二章 收尾", "part3.xhtml"),
+        ],
+        documents={
+            "part1.xhtml": xhtml_document(
+                "第一章 开篇",
+                "<h1>第一章 开篇</h1>"
+                "<p>第一章第一段。</p><p>第一章第二段。</p>",
+            ),
+            "part2.xhtml": xhtml_document(
+                "第一章 开篇",
+                "<h2>第一章节外小节</h2><p>续篇内容。</p>",
+            ),
+            "part3.xhtml": xhtml_document(
+                "第二章 收尾",
+                "<h1>第二章 收尾</h1><p>第二章内容。</p>",
+            ),
+        },
+    )
+    build_epub_from_parts(
+        FIXTURE_DIR / "illustrated.epub",
+        title="图文之书",
+        author="插图作者",
+        uid="sonbook-illustrated",
+        spine=["main.xhtml"],
+        toc=[("图文一章", "main.xhtml")],
+        documents={
+            "main.xhtml": xhtml_document(
+                "图文一章",
+                "<h1>图文一章</h1>"
+                "<p>段落文字。这里有两句。</p>"
+                '<p><img src="images/figure1.png" alt="示意图一"/></p>'
+                "<p>图后文字。</p>"
+                '<p>先有文字<img src="images/figure2.png" alt="示意图二"/>后有文字。</p>'
+                '<p>带脚注的句子<sup><a href="#footnote-1">[1]</a></sup>后续文字。</p>'
+                '<p id="footnote-1">[1] 这是脚注的说明文字。</p>',
+            )
+        },
+        images={
+            "images/figure1.png": make_cover_png(60, 40, (60, 92, 120), (180, 204, 214)),
+            "images/figure2.png": make_cover_png(40, 40, (120, 70, 48), (208, 168, 124)),
+        },
     )
     (FIXTURE_DIR / "damaged.epub").write_bytes(b"this is definitely not an epub archive")
     (FIXTURE_DIR / "notes.txt").write_text("这个文件不是 EPUB。\n", encoding="utf-8")

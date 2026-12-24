@@ -102,6 +102,14 @@ class ImportWorker:
                 }
             )
 
+        images_dir = book_dir / "images"
+        if images_dir.exists():
+            shutil.rmtree(images_dir)
+        if parsed.images:
+            images_dir.mkdir(parents=True)
+            for image in parsed.images:
+                (images_dir / image.asset).write_bytes(image.data)
+
         for stale in book_dir.glob("cover.*"):
             stale.unlink()
         cover_path = None
@@ -124,6 +132,7 @@ class ImportWorker:
 
     def _fail(self, book_id: str, book_dir: Path, message: str) -> None:
         shutil.rmtree(book_dir / "chapters", ignore_errors=True)
+        shutil.rmtree(book_dir / "images", ignore_errors=True)
         for stale in book_dir.glob("cover.*"):
             stale.unlink()
         self.store.mark_failed(book_id, message)

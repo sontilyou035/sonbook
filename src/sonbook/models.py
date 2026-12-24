@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -35,11 +35,35 @@ class Paragraph:
         }
 
 
+@dataclass(frozen=True)
+class ParagraphBlock:
+    paragraph_ordinal: int
+
+    def to_dict(self) -> dict:
+        return {"type": "paragraph", "paragraphOrdinal": self.paragraph_ordinal}
+
+
+@dataclass(frozen=True)
+class ImageBlock:
+    asset: str
+    media_type: str
+    alt: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "type": "image",
+            "asset": self.asset,
+            "mediaType": self.media_type,
+            "alt": self.alt,
+        }
+
+
 @dataclass
 class Chapter:
     ordinal: int
     title: str
     paragraphs: list[Paragraph]
+    blocks: list[ParagraphBlock | ImageBlock] = field(default_factory=list)
 
     @property
     def sentence_count(self) -> int:
@@ -50,4 +74,5 @@ class Chapter:
             "ordinal": self.ordinal,
             "title": self.title,
             "paragraphs": [paragraph.to_dict() for paragraph in self.paragraphs],
+            "blocks": [block.to_dict() for block in self.blocks],
         }

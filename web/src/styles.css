@@ -9,12 +9,29 @@
   --accent-strong: #6f3a1f;
   --line: rgba(70, 52, 34, 0.14);
   --shadow: 0 18px 40px -28px rgba(68, 42, 18, 0.45);
+  --glow-strong: rgba(255, 253, 248, 0.9);
+  --glow-soft: rgba(226, 205, 172, 0.35);
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Noto Sans SC', sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #15130f;
+  --paper-deep: #1c1914;
+  --card: #211c16;
+  --ink: #ede4d6;
+  --ink-soft: #b5a894;
+  --accent: #d59a6c;
+  --accent-strong: #efbc92;
+  --line: rgba(237, 228, 214, 0.16);
+  --shadow: 0 18px 40px -28px rgba(0, 0, 0, 0.85);
+  --glow-strong: rgba(255, 255, 255, 0.05);
+  --glow-soft: rgba(120, 100, 70, 0.18);
 }
 
 * {
@@ -31,10 +48,10 @@ body {
   min-height: 100vh;
   margin: 0;
   color: var(--ink);
-  background:
-    radial-gradient(circle at 12% 0%, rgba(255, 253, 248, 0.9), transparent 38rem),
-    radial-gradient(circle at 90% 12%, rgba(226, 205, 172, 0.35), transparent 30rem),
-    var(--paper);
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(circle at 12% 0%, var(--glow-strong), transparent 38rem),
+    radial-gradient(circle at 90% 12%, var(--glow-soft), transparent 30rem);
   line-height: 1.6;
 }
 
@@ -43,7 +60,8 @@ a {
 }
 
 input,
-button {
+button,
+select {
   font: inherit;
 }
 
@@ -314,13 +332,18 @@ button {
 }
 
 .reader-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
   gap: 16px;
   margin-bottom: 46px;
   padding-bottom: 22px;
   border-bottom: 1px solid var(--line);
+}
+
+.reader-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 .back-link {
@@ -341,6 +364,85 @@ button {
   font-family: 'Songti SC', 'Noto Serif SC', serif;
   font-size: 0.95rem;
   text-align: right;
+}
+
+.reader-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-button {
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.toolbar-button:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.preference-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.preference-control select {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.toc-panel {
+  margin-bottom: 32px;
+  padding: 20px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.toc-heading {
+  margin: 0 0 12px;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.toc-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.toc-link {
+  color: var(--accent-strong);
+  font-size: 0.95rem;
+  text-decoration: none;
+}
+
+.toc-link:hover {
+  text-decoration: underline;
+}
+
+.toc-link[aria-current='page'] {
+  font-weight: 700;
 }
 
 .reader-loading {
@@ -372,10 +474,22 @@ button {
 }
 
 .chapter-body {
-  color: #322a22;
+  color: var(--ink);
   font-family: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', Georgia, serif;
   font-size: 1.12rem;
   line-height: 2;
+}
+
+:root[data-font-size='small'] .chapter-body {
+  font-size: 0.98rem;
+}
+
+:root[data-font-size='medium'] .chapter-body {
+  font-size: 1.12rem;
+}
+
+:root[data-font-size='large'] .chapter-body {
+  font-size: 1.36rem;
 }
 
 .chapter-paragraph {
@@ -387,6 +501,19 @@ button {
 
 .chapter-paragraph:last-child {
   margin-bottom: 0;
+}
+
+.chapter-figure {
+  margin: 1.6em 0;
+  text-align: center;
+}
+
+.chapter-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 6px;
 }
 
 .sentence {
