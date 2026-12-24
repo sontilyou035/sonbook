@@ -1,7 +1,13 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
-import { describeError, getBook, getChapter, listChapters } from '../api'
+import {
+  describeError,
+  getBook,
+  getChapter,
+  getProgress,
+  listChapters,
+} from '../api'
 import { useAutoFollow } from '../autoFollow'
 import { useChapterPlayback } from '../playback'
 import {
@@ -20,6 +26,7 @@ import {
 } from '../preferences'
 import type {
   Book,
+  BookProgress,
   Chapter,
   ChapterSummary,
   Paragraph,
@@ -29,6 +36,7 @@ import type {
 type PlaybackView = {
   activeId: string | null
   pendingId: string | null
+  resumeOrdinal: number | null
   errors: Record<string, string>
   onPlay: (sentence: Sentence) => void
 }
@@ -52,13 +60,15 @@ function renderParagraph(
     }
     const isReading = playback.activeId === sentence.id
     const isPending = playback.pendingId === sentence.id
+    const isResume = playback.resumeOrdinal === sentence.ordinal
     const error = playback.errors[sentence.id]
     nodes.push(
       <Fragment key={sentence.id}>
         <span
-          className={`sentence${isReading ? ' is-reading' : ''}${isPending ? ' is-pending' : ''}`}
+          className={`sentence${isReading ? ' is-reading' : ''}${isPending ? ' is-pending' : ''}${isResume ? ' is-resume' : ''}`}
           data-sentence-id={sentence.id}
           data-reading={isReading ? 'true' : undefined}
+          data-resume={isResume ? 'true' : undefined}
           role="button"
           tabIndex={0}
           aria-label={`播放句子：${sentence.text}`}
@@ -143,6 +153,7 @@ export function ReaderPage() {
   const [book, setBook] = useState<Book | null>(null)
   const [chapters, setChapters] = useState<ChapterSummary[] | null>(null)
   const [chapter, setChapter] = useState<Chapter | null>(null)
+  const [progress, setProgress] = useState<BookProgress | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tocOpen, setTocOpen] = useState(false)
@@ -151,9 +162,19 @@ export function ReaderPage() {
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(() =>
     readPlaybackRate(),
   )
+  const resumeCursor =
+    progress !== null &&
+    progress.chapterOrdinal === ordinal &&
+    progress.sentenceOrdinal !== null &&
+    progress.offsetMs !== null
+      ? {
+          sentenceOrdinal: progress.sentenceOrdinal,
+          offsetMs: progress.offsetMs,
+        }
+      : null
   const [continueChapter, setContinueChapter] = useState<number | null>(null)
   const continueFromRef = useRef<number | null>(null)
-  const player = useChapterPlayback(bookId, ordinal, chapter, {
+  const player = useChapterPlayback(bookId, ordinal, chapter, resumeCursor, {
     playbackRate,
     continuePlaying: continueChapter === ordinal,
     onChapterEnd: (nextOrdinal) => {
@@ -215,14 +236,20 @@ export function ReaderPage() {
     let cancelled = false
     setLoading(true)
     setError(null)
-    Promise.all([getBook(bookId), listChapters(bookId), getChapter(bookId, ordinal)])
-      .then(([nextBook, nextChapters, nextChapter]) => {
+    Promise.all([
+      getBook(bookId),
+      listChapters(bookId),
+      getChapter(bookId, ordinal),
+      getProgress(bookId),
+    ])
+      .then(([nextBook, nextChapters, nextChapter, nextProgress]) => {
         if (cancelled) {
           return
         }
         setBook(nextBook)
         setChapters(nextChapters)
         setChapter(nextChapter)
+        setProgress(nextProgress)
       })
       .catch((caught: unknown) => {
         if (!cancelled) {
@@ -238,6 +265,25 @@ export function ReaderPage() {
       cancelled = true
     }
   }, [bookId, ordinal, ordinalIsValid])
+
+  const resumeOrdinal =
+    resumeCursor !== null &&
+    player.activeSentenceId === null &&
+    player.position !== null &&
+    player.position.sentenceOrdinal === resumeCursor.sentenceOrdinal &&
+    player.position.offsetMs === resumeCursor.offsetMs
+      ? resumeCursor.sentenceOrdinal
+      : null
+
+  useEffect(() => {
+    if (resumeOrdinal === null) {
+      return
+    }
+    const target = document.querySelector<HTMLElement>(
+      '.sentence[data-resume="true"]',
+    )
+    target?.scrollIntoView({ block: 'center' })
+  }, [resumeOrdinal, chapter])
 
   function openChapter(nextOrdinal: number) {
     if (!bookId) {
@@ -256,6 +302,7 @@ export function ReaderPage() {
   const playback: PlaybackView = {
     activeId: player.activeSentenceId,
     pendingId: player.pending ? player.activeSentenceId : null,
+    resumeOrdinal,
     errors: player.errors,
     onPlay: (sentence) => {
       player.playSentence(sentence)
@@ -409,6 +456,11 @@ export function ReaderPage() {
       ) : chapter ? (
         <article className="chapter">
           <h1 className="chapter-title">{chapter.title}</h1>
+          {resumeOrdinal !== null ? (
+            <p className="reader-resume-hint">
+              已定位到上次听到的位置，点击播放继续。
+            </p>
+          ) : null}
           {player.pending ? (
             <p className="reader-status" role="status">
               正在准备朗读…

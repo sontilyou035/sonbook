@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .epub import EpubError, EpubInfo, inspect_epub
@@ -26,7 +27,35 @@ def _store(request: Request) -> Store:
     return request.app.state.store
 
 
-def _book_public(book: dict) -> dict:
+class ProgressUpdate(BaseModel):
+    chapterOrdinal: int = Field(ge=0)
+    sentenceOrdinal: int = Field(ge=0)
+    offsetMs: int = Field(ge=0)
+
+
+def _progress_public(store: Store, book_id: str) -> dict:
+    row = store.get_progress(book_id)
+    if row is None:
+        return {
+            "bookId": book_id,
+            "chapterOrdinal": None,
+            "chapterTitle": None,
+            "sentenceOrdinal": None,
+            "offsetMs": None,
+            "updatedAt": None,
+        }
+    chapter = store.get_chapter(book_id, row["chapter_ordinal"])
+    return {
+        "bookId": book_id,
+        "chapterOrdinal": row["chapter_ordinal"],
+        "chapterTitle": chapter["title"] if chapter is not None else None,
+        "sentenceOrdinal": row["sentence_ordinal"],
+        "offsetMs": row["offset_ms"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def _book_public(store: Store, book: dict) -> dict:
     cover_url = f"/api/books/{book['id']}/cover" if book["cover_path"] else None
     return {
         "id": book["id"],
@@ -36,6 +65,7 @@ def _book_public(book: dict) -> dict:
         "status": book["status"],
         "error": book["error"],
         "chapterCount": book["chapter_count"],
+        "progress": _progress_public(store, book["id"]),
     }
 
 
@@ -82,12 +112,44 @@ def health() -> dict:
 
 @router.get("/books")
 def list_books(request: Request) -> dict:
-    return {"books": [_book_public(book) for book in _store(request).list_books()]}
+    store = _store(request)
+    return {"books": [_book_public(store, book) for book in store.list_books()]}
 
 
 @router.get("/books/{book_id}")
 def get_book(request: Request, book_id: str) -> dict:
-    return _book_public(_get_book_or_404(_store(request), book_id))
+    store = _store(request)
+    return _book_public(store, _get_book_or_404(store, book_id))
+
+
+@router.get("/books/{book_id}/progress")
+def get_progress(request: Request, book_id: str) -> dict:
+    store = _store(request)
+    _get_book_or_404(store, book_id)
+    return _progress_public(store, book_id)
+
+
+@router.put("/books/{book_id}/progress")
+def put_progress(
+    request: Request, book_id: str, update: ProgressUpdate
+) -> dict:
+    store = _store(request)
+    book = _get_book_or_404(store, book_id)
+    _chapter, content = _read_chapter(request, store, book, update.chapterOrdinal)
+    sentence_ordinals = {
+        sentence.get("ordinal")
+        for paragraph in content.get("paragraphs", [])
+        for sentence in paragraph.get("sentences", [])
+    }
+    if update.sentenceOrdinal not in sentence_ordinals:
+        raise HTTPException(status_code=404, detail="找不到这个句子")
+    store.save_progress(
+        book_id,
+        update.chapterOrdinal,
+        update.sentenceOrdinal,
+        update.offsetMs,
+    )
+    return _progress_public(store, book_id)
 
 
 @router.post("/books")
@@ -134,7 +196,7 @@ def _register_upload(
     with upload_lock:
         existing = store.find_book_by_hash(digest)
         if existing is not None and existing["status"] != "failed":
-            return _book_public(existing), 200
+            return _book_public(store, existing), 200
         if existing is not None:
             store.delete_book(existing["id"])
             shutil.rmtree(data_dir / "books" / existing["id"], ignore_errors=True)
@@ -147,7 +209,7 @@ def _register_upload(
         store.insert_book(book_id, info.title, info.author, digest)
         book = store.get_book(book_id)
         assert book is not None
-        public = _book_public(book)
+        public = _book_public(store, book)
     worker.enqueue(book_id)
     return public, 201
 
