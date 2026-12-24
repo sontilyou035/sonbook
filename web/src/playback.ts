@@ -450,6 +450,7 @@ export function useChapterPlayback(
             signal: controller.signal,
             maxMs: PREFETCH_MAX_MS,
             offsetMs: cursor.offsetMs,
+            priority: 'prefetch',
           },
         )
         if (controller.signal.aborted) {
@@ -589,7 +590,7 @@ export function useChapterPlayback(
         context.bookId,
         context.chapterOrdinal,
         ordinal,
-        { signal: controller.signal, offsetMs },
+        { signal: controller.signal, offsetMs, priority: 'user' },
       )
       if (session !== sessionRef.current) {
         return
@@ -648,6 +649,7 @@ export function useChapterPlayback(
           signal: controller.signal,
           maxMs: PREFETCH_MAX_MS,
           offsetMs: cursor.offsetMs,
+          priority: 'user',
         },
       )
       if (session !== sessionRef.current) {
@@ -666,7 +668,11 @@ export function useChapterPlayback(
         context.bookId,
         current.chapterOrdinal,
         cursor.sentenceOrdinal,
-        { signal: controller.signal, offsetMs: cursor.offsetMs },
+        {
+          signal: controller.signal,
+          offsetMs: cursor.offsetMs,
+          priority: 'user',
+        },
       )
       if (session !== sessionRef.current) {
         return

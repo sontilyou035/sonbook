@@ -218,6 +218,12 @@ select {
   list-style: none;
 }
 
+.book-card-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .book-card {
   display: flex;
   flex-direction: column;
@@ -333,6 +339,54 @@ select {
   overflow-wrap: anywhere;
 }
 
+.book-generation {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.book-generation-generating {
+  color: #8a5a2b;
+}
+
+.book-generation-paused {
+  color: #98372a;
+}
+
+.book-generation-completed {
+  color: #3d5a2f;
+}
+
+.generation-toggle {
+  align-self: flex-start;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent-strong);
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.generation-toggle:hover {
+  border-color: var(--accent);
+}
+
+.generation-toggle:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.generation-error {
+  color: #98372a;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .reader-page {
   width: min(760px, calc(100% - 48px));
   margin: 0 auto;
@@ -379,6 +433,27 @@ select {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.reader-generation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+}
+
+.generation-text.generation-generating {
+  color: #8a5a2b;
+}
+
+.generation-text.generation-paused {
+  color: #98372a;
+}
+
+.generation-text.generation-completed {
+  color: #3d5a2f;
 }
 
 .toolbar-button {

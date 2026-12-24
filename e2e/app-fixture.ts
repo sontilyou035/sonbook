@@ -14,6 +14,10 @@ type AppServer = {
   dataDir: string
 }
 
+type AppOptions = {
+  serverEnv: Record<string, string>
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
@@ -76,8 +80,9 @@ async function stopProcess(child: ChildProcess): Promise<void> {
   })
 }
 
-export const test = base.extend<{ app: AppServer }>({
-  app: async ({}, use) => {
+export const test = base.extend<AppOptions & { app: AppServer }>({
+  serverEnv: [{}, { option: true }],
+  app: async ({ serverEnv }, use) => {
     const port = await freePort()
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sonbook-e2e-'))
     const child = spawn(LAUNCHER, [], {
@@ -91,6 +96,7 @@ export const test = base.extend<{ app: AppServer }>({
         SONBOOK_STUB_TTS_DURATION_MS: '2000',
         SONBOOK_STUB_TTS_FAIL_FIRST: '然后离开了。',
         PYTHONUNBUFFERED: '1',
+        ...serverEnv,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     })

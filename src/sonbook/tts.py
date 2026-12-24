@@ -12,9 +12,11 @@ import json
 import logging
 import re
 import threading
+from bisect import insort
 from dataclasses import dataclass, field
+from enum import IntEnum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from .audio import (
     AAC_BITRATE,
@@ -35,6 +37,42 @@ CACHE_KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 class SynthesisError(Exception):
     """A sentence could not be synthesized; the message is safe to show."""
+
+
+class SynthesisCancelled(Exception):
+    """A queued background synthesis was dropped before it started."""
+
+
+class SynthesisPriority(IntEnum):
+    """Who is waiting for the single local TTS engine.
+
+    Lower values go first: a user click or jump must not wait behind a
+    client's next-block prefetch, and neither may wait behind the background
+    pre-generation queue.
+    """
+
+    USER = 0
+    PREFETCH = 1
+    BACKGROUND = 2
+
+
+_PRIORITY_NAMES = {
+    "user": SynthesisPriority.USER,
+    "foreground": SynthesisPriority.USER,
+    "click": SynthesisPriority.USER,
+    "jump": SynthesisPriority.USER,
+    "prefetch": SynthesisPriority.PREFETCH,
+    "background": SynthesisPriority.BACKGROUND,
+}
+
+
+def parse_synthesis_priority(value: str) -> SynthesisPriority:
+    priority = _PRIORITY_NAMES.get(value.strip().lower())
+    if priority is None:
+        raise ValueError(
+            "priority 只能是 user、prefetch 或 background"
+        )
+    return priority
 
 
 class TtsUnavailableError(RuntimeError):
@@ -124,7 +162,10 @@ class TtsService:
         self.data_dir = Path(data_dir)
         self.provider = provider
         self.identity = provider.identity()
-        self._lock = threading.Lock()
+        self._condition = threading.Condition()
+        self._active = False
+        self._waiters: list[tuple[int, int]] = []
+        self._next_ticket = 0
 
     def start(self) -> None:
         self.provider.warm()
@@ -149,7 +190,13 @@ class TtsService:
             duration_ms=existing["duration_ms"] or 0,
         )
 
-    def synthesize_sentence(self, text: str) -> SegmentAudio:
+    def synthesize_sentence(
+        self,
+        text: str,
+        *,
+        priority: SynthesisPriority = SynthesisPriority.USER,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> SegmentAudio:
         normalized = normalize_text(text)
         if not normalized:
             raise SynthesisError("朗读失败：这一句没有可朗读的文字")
@@ -164,97 +211,140 @@ class TtsService:
         if cached is not None:
             return cached
 
-        with self._lock:
+        self._acquire(priority, should_cancel)
+        try:
             cached = self._ready_segment(cache_key)
             if cached is not None:
                 return cached
+            return self._synthesize_and_store(
+                normalized, cache_key, params_json
+            )
+        finally:
+            self._release()
 
-            try:
-                result = self.provider.synthesize(
-                    normalized, self.identity.voice, self.identity.params
+    def _acquire(
+        self,
+        priority: SynthesisPriority,
+        should_cancel: Callable[[], bool] | None,
+    ) -> None:
+        with self._condition:
+            ticket = self._next_ticket
+            self._next_ticket += 1
+            waiter = (int(priority), ticket)
+            insort(self._waiters, waiter)
+            while True:
+                if should_cancel is not None and should_cancel():
+                    self._waiters.remove(waiter)
+                    self._condition.notify_all()
+                    raise SynthesisCancelled("background synthesis cancelled")
+                if not self._active and self._waiters[0] == waiter:
+                    self._waiters.pop(0)
+                    self._active = True
+                    if should_cancel is not None and should_cancel():
+                        self._active = False
+                        self._condition.notify_all()
+                        raise SynthesisCancelled(
+                            "background synthesis cancelled"
+                        )
+                    return
+                self._condition.wait(
+                    timeout=0.2 if should_cancel is not None else None
                 )
-            except Exception as exc:
-                message = str(exc).strip() or "本地 TTS 返回了未知错误"
-                logger.exception("TTS synthesis failed for cache key %s", cache_key)
-                self.store.mark_segment_failed(
-                    cache_key=cache_key,
-                    engine=self.identity.engine,
-                    model=self.identity.model,
-                    voice=self.identity.voice,
-                    params_json=params_json,
-                    text=normalized,
-                    error=message,
-                )
-                raise SynthesisError(f"朗读失败：{message}") from exc
 
-            if not result.audio or result.duration_ms <= 0:
-                message = "本地 TTS 没有返回可播放的音频"
-                self.store.mark_segment_failed(
-                    cache_key=cache_key,
-                    engine=self.identity.engine,
-                    model=self.identity.model,
-                    voice=self.identity.voice,
-                    params_json=params_json,
-                    text=normalized,
-                    error=message,
-                )
-                raise SynthesisError(f"朗读失败：{message}")
+    def _release(self) -> None:
+        with self._condition:
+            self._active = False
+            self._condition.notify_all()
 
-            duration_ms = result.duration_ms
-            from_wav = wav_duration_ms(result.audio)
-            if from_wav is not None:
-                duration_ms = from_wav
-            try:
-                compressed = transcode_to_aac(result.audio)
-            except AudioProcessingError as exc:
-                message = f"音频压缩失败：{exc}"
-                logger.exception("AAC encoding failed for cache key %s", cache_key)
-                self.store.mark_segment_failed(
-                    cache_key=cache_key,
-                    engine=self.identity.engine,
-                    model=self.identity.model,
-                    voice=self.identity.voice,
-                    params_json=params_json,
-                    text=normalized,
-                    error=message,
-                )
-                raise SynthesisError(f"朗读失败：{message}") from exc
-
-            extension = _MEDIA_EXTENSIONS.get(AAC_MEDIA_TYPE)
-            if extension is None:
-                message = f"不支持的音频格式：{AAC_MEDIA_TYPE}"
-                self.store.mark_segment_failed(
-                    cache_key=cache_key,
-                    engine=self.identity.engine,
-                    model=self.identity.model,
-                    voice=self.identity.voice,
-                    params_json=params_json,
-                    text=normalized,
-                    error=message,
-                )
-                raise SynthesisError(f"朗读失败：{message}")
-
-            relative_path = Path("audio") / cache_key[:2] / f"{cache_key}{extension}"
-            target = self.data_dir / relative_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = target.with_name(target.name + ".tmp")
-            temporary.write_bytes(compressed)
-            temporary.replace(target)
-
-            self.store.mark_segment_ready(
+    def _synthesize_and_store(
+        self, normalized: str, cache_key: str, params_json: str
+    ) -> SegmentAudio:
+        try:
+            result = self.provider.synthesize(
+                normalized, self.identity.voice, self.identity.params
+            )
+        except Exception as exc:
+            message = str(exc).strip() or "本地 TTS 返回了未知错误"
+            logger.exception("TTS synthesis failed for cache key %s", cache_key)
+            self.store.mark_segment_failed(
                 cache_key=cache_key,
                 engine=self.identity.engine,
                 model=self.identity.model,
                 voice=self.identity.voice,
                 params_json=params_json,
                 text=normalized,
-                audio_path=relative_path.as_posix(),
-                media_type=AAC_MEDIA_TYPE,
-                duration_ms=duration_ms,
+                error=message,
             )
-            return SegmentAudio(
+            raise SynthesisError(f"朗读失败：{message}") from exc
+
+        if not result.audio or result.duration_ms <= 0:
+            message = "本地 TTS 没有返回可播放的音频"
+            self.store.mark_segment_failed(
                 cache_key=cache_key,
-                path=target,
-                media_type=AAC_MEDIA_TYPE,
-                duration_ms=duration_ms,
+                engine=self.identity.engine,
+                model=self.identity.model,
+                voice=self.identity.voice,
+                params_json=params_json,
+                text=normalized,
+                error=message,
             )
+            raise SynthesisError(f"朗读失败：{message}")
+
+        duration_ms = result.duration_ms
+        from_wav = wav_duration_ms(result.audio)
+        if from_wav is not None:
+            duration_ms = from_wav
+        try:
+            compressed = transcode_to_aac(result.audio)
+        except AudioProcessingError as exc:
+            message = f"音频压缩失败：{exc}"
+            logger.exception("AAC encoding failed for cache key %s", cache_key)
+            self.store.mark_segment_failed(
+                cache_key=cache_key,
+                engine=self.identity.engine,
+                model=self.identity.model,
+                voice=self.identity.voice,
+                params_json=params_json,
+                text=normalized,
+                error=message,
+            )
+            raise SynthesisError(f"朗读失败：{message}") from exc
+
+        extension = _MEDIA_EXTENSIONS.get(AAC_MEDIA_TYPE)
+        if extension is None:
+            message = f"不支持的音频格式：{AAC_MEDIA_TYPE}"
+            self.store.mark_segment_failed(
+                cache_key=cache_key,
+                engine=self.identity.engine,
+                model=self.identity.model,
+                voice=self.identity.voice,
+                params_json=params_json,
+                text=normalized,
+                error=message,
+            )
+            raise SynthesisError(f"朗读失败：{message}")
+
+        relative_path = Path("audio") / cache_key[:2] / f"{cache_key}{extension}"
+        target = self.data_dir / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_bytes(compressed)
+        temporary.replace(target)
+
+        self.store.mark_segment_ready(
+            cache_key=cache_key,
+            engine=self.identity.engine,
+            model=self.identity.model,
+            voice=self.identity.voice,
+            params_json=params_json,
+            text=normalized,
+            audio_path=relative_path.as_posix(),
+            media_type=AAC_MEDIA_TYPE,
+            duration_ms=duration_ms,
+        )
+        return SegmentAudio(
+            cache_key=cache_key,
+            path=target,
+            media_type=AAC_MEDIA_TYPE,
+            duration_ms=duration_ms,
+        )

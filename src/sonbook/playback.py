@@ -25,7 +25,12 @@ from .audio import (
     AudioProcessingError,
     concat_to_aac,
 )
-from .tts import SegmentAudio, SynthesisError, TtsService
+from .tts import (
+    SegmentAudio,
+    SynthesisError,
+    SynthesisPriority,
+    TtsService,
+)
 
 MAX_FIRST_PIECE_CHARS = 32
 DEFAULT_BLOCK_MAX_MS = 60000
@@ -133,10 +138,17 @@ def _sentence_piece_texts(sentence: dict, *, split_long: bool) -> list[str]:
 
 
 def _sentence_pieces(
-    tts: TtsService, sentence: dict, *, split_long: bool
+    tts: TtsService,
+    sentence: dict,
+    *,
+    split_long: bool,
+    priority: SynthesisPriority,
 ) -> list[tuple[str, SegmentAudio]]:
     pieces = _sentence_piece_texts(sentence, split_long=split_long)
-    return [(piece, tts.synthesize_sentence(piece)) for piece in pieces]
+    return [
+        (piece, tts.synthesize_sentence(piece, priority=priority))
+        for piece in pieces
+    ]
 
 
 def _entries_from_offset(
@@ -172,6 +184,7 @@ def _first_entry_for_offset(
     sentence_ordinal: int,
     piece_texts: list[str],
     offset_ms: int,
+    priority: SynthesisPriority,
 ) -> tuple[_Entry, bool]:
     """Synthesize only up to the first slice needed for a first block.
 
@@ -184,7 +197,7 @@ def _first_entry_for_offset(
         raise PlaybackOffsetError("请求的句内位置超出了这一句")
     cursor_ms = 0
     for index, text in enumerate(piece_texts):
-        segment = tts.synthesize_sentence(text)
+        segment = tts.synthesize_sentence(text, priority=priority)
         piece_end = cursor_ms + segment.duration_ms
         if offset_ms < piece_end:
             start_in_piece = max(0, offset_ms - cursor_ms)
@@ -235,6 +248,7 @@ def build_playback_block(
     max_ms: int | None,
     offset_ms: int = 0,
     next_chapter_ordinal: int | None,
+    priority: SynthesisPriority = SynthesisPriority.USER,
 ) -> dict:
     target = sentences[target_index]
     # Only the chapter's first sentence may be split, and only to make the
@@ -244,7 +258,7 @@ def build_playback_block(
     if max_ms is None:
         piece_texts = _sentence_piece_texts(target, split_long=split_target)
         first, more_pieces = _first_entry_for_offset(
-            tts, target["ordinal"], piece_texts, offset_ms
+            tts, target["ordinal"], piece_texts, offset_ms, priority
         )
         entries = [first]
         if more_pieces:
@@ -258,7 +272,7 @@ def build_playback_block(
             chapter_end = next_cursor is None
     else:
         target_pieces = _sentence_pieces(
-            tts, target, split_long=split_target
+            tts, target, split_long=split_target, priority=priority
         )
         target_duration = _sentence_duration(target_pieces)
         if offset_ms < 0 or offset_ms >= target_duration:
@@ -270,7 +284,9 @@ def build_playback_block(
             if total_ms >= max_ms:
                 break
             sentence = sentences[index]
-            pieces = _sentence_pieces(tts, sentence, split_long=False)
+            pieces = _sentence_pieces(
+                tts, sentence, split_long=False, priority=priority
+            )
             sentence_ms = _sentence_duration(pieces)
             if total_ms + sentence_ms > max_ms:
                 break

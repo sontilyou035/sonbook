@@ -6,6 +6,13 @@ import httpx
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_background_generation(monkeypatch):
+    # These tests assert exactly which foreground request synthesized what;
+    # ticket 08's background queue is exercised in test_generation.py.
+    monkeypatch.setenv("SONBOOK_BACKGROUND_GENERATION", "off")
+
+
 def _sentence(chapter: dict, text: str) -> dict:
     for paragraph in chapter["paragraphs"]:
         for sentence in paragraph["sentences"]:

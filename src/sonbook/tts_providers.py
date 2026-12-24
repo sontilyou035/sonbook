@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -49,11 +50,16 @@ class StubTtsProvider:
         duration_ms: int = 1000,
         sample_rate: int = KOKORO_SAMPLE_RATE,
         fail_first_texts: tuple[str, ...] = (),
+        fail_times: int = 1,
+        delay_ms: int = 0,
     ) -> None:
         self.log_path = Path(log_path)
         self.duration_ms = int(duration_ms)
         self.sample_rate = int(sample_rate)
-        self._fail_first_texts = set(fail_first_texts)
+        self._fail_remaining = {
+            text: max(1, int(fail_times)) for text in fail_first_texts
+        }
+        self.delay_ms = int(delay_ms)
         self._lock = threading.Lock()
         self._identity = TtsIdentity(
             engine=STUB_ENGINE,
@@ -90,8 +96,9 @@ class StubTtsProvider:
     ) -> TtsAudio:
         fail = False
         with self._lock:
-            if text in self._fail_first_texts:
-                self._fail_first_texts.discard(text)
+            remaining = self._fail_remaining.get(text, 0)
+            if remaining > 0:
+                self._fail_remaining[text] = remaining - 1
                 fail = True
         self._log(
             {
@@ -105,6 +112,8 @@ class StubTtsProvider:
         )
         if fail:
             raise RuntimeError("stub 合成失败")
+        if self.delay_ms > 0:
+            time.sleep(self.delay_ms / 1000)
         duration_ms = int(params.get("duration_ms", self.duration_ms))
         sample_rate = int(params.get("sample_rate", self.sample_rate))
         return TtsAudio(
@@ -253,10 +262,14 @@ def create_tts_provider(data_dir: Path) -> StubTtsProvider | KokoroTtsProvider:
             os.environ.get("SONBOOK_STUB_TTS_LOG", data_dir / STUB_TTS_LOG)
         )
         duration_ms = int(os.environ.get("SONBOOK_STUB_TTS_DURATION_MS", "1000"))
+        delay_ms = int(os.environ.get("SONBOOK_STUB_TTS_DELAY_MS", "0"))
+        fail_times = int(os.environ.get("SONBOOK_STUB_TTS_FAIL_TIMES", "1"))
         return StubTtsProvider(
             log_path=log_path,
             duration_ms=duration_ms,
             fail_first_texts=_fail_first_texts(),
+            fail_times=fail_times,
+            delay_ms=delay_ms,
         )
     if kind == "kokoro":
         model_dir = Path(

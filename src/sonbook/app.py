@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import router
+from .generation import GenerationService
 from .importer import ImportWorker
 from .store import Store
 from .tts import TtsService
@@ -28,16 +30,26 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Fas
 
     store = Store(data_path / "sonbook.sqlite3")
     store.initialize()
-    worker = ImportWorker(store, data_path / "books")
     tts = TtsService(store, data_path, create_tts_provider(data_path))
     tts.start()
+    background_enabled = os.environ.get(
+        "SONBOOK_BACKGROUND_GENERATION", "on"
+    ).strip().lower() not in {"off", "0", "false", "no", "disabled"}
+    generation = GenerationService(
+        store, data_path, tts, enabled=background_enabled
+    )
+    worker = ImportWorker(
+        store, data_path / "books", on_ready=generation.notify_book_ready
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         worker.start()
+        generation.start()
         try:
             yield
         finally:
+            generation.stop()
             worker.stop()
             tts.stop()
 
@@ -46,6 +58,7 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Fas
     app.state.store = store
     app.state.worker = worker
     app.state.tts = tts
+    app.state.generation = generation
     app.state.upload_lock = threading.Lock()
     app.include_router(router)
 

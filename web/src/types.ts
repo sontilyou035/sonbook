@@ -1,5 +1,18 @@
 export type BookStatus = 'importing' | 'ready' | 'failed'
 
+export type GenerationState = 'generating' | 'paused' | 'completed'
+
+export interface GenerationStatus {
+  bookId: string
+  status: GenerationState
+  paused: boolean
+  total: number
+  generated: number
+  failed: number
+  pending: number
+  lastError: string | null
+}
+
 export interface BookProgress {
   bookId: string
   chapterOrdinal: number | null
