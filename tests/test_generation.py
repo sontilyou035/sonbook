@@ -26,6 +26,35 @@ def _wait_for_generation(
     raise AssertionError(f"generation for {book_id} did not settle; last={last!r}")
 
 
+def _wait_for_stable_generation(
+    client: httpx.Client,
+    book_id: str,
+    *,
+    stable_for: float = 1.0,
+    timeout: float = 20.0,
+) -> dict:
+    """Wait until background progress stops changing (in-flight work finished)."""
+    deadline = time.monotonic() + timeout
+    last_generated: int | None = None
+    stable_since = time.monotonic()
+    last: dict | None = None
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/books/{book_id}/generation")
+        assert response.status_code == 200, response.text
+        last = response.json()
+        generated = last["generated"]
+        if generated == last_generated:
+            if time.monotonic() - stable_since >= stable_for:
+                return last
+        else:
+            last_generated = generated
+            stable_since = time.monotonic()
+        time.sleep(0.05)
+    raise AssertionError(
+        f"generation for {book_id} did not stabilize; last={last!r}"
+    )
+
+
 def test_upload_queues_the_whole_book_and_reports_generation_status(
     client, upload, wait_for_import, server, tts_calls
 ):
@@ -390,8 +419,9 @@ def test_generation_queue_pause_state_and_progress_survive_restart(
         )
         paused = client.post(f"/api/books/{book['id']}/generation/pause")
         assert paused.status_code == 200, paused.text
-        time.sleep(0.7)
-        before = client.get(f"/api/books/{book['id']}/generation").json()
+        # Pause stops the queue, not a sentence already being synthesized;
+        # wait for the in-flight work to settle before snapshotting.
+        before = _wait_for_stable_generation(client, book["id"])
         assert before["status"] == "paused"
         assert 0 < before["generated"] < before["total"]
         synthesized_before = _synthesized_texts(tts_calls, data_dir)
