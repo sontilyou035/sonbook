@@ -1,0 +1,28 @@
+{
+  "label": "",
+  "engine": "kokoro",
+  "model_dir": "/Users/wenlong.chen/code/sonbook/bench/models/kokoro-multi-lang-v1_1",
+  "text_file": "bench/text/long.txt",
+  "text_chars": 225,
+  "sid": 3,
+  "speed": 1.0,
+  "threads": 4,
+  "use_dict": true,
+  "sample_rate": 24000,
+  "audio_seconds": 46.071,
+  "load_seconds": 1.858,
+  "warmup_runs": 1,
+  "timed_runs_wall_seconds": [
+    19.286,
+    19.052,
+    18.99
+  ],
+  "median_wall_seconds": 19.052,
+  "rtf_median": 0.414,
+  "rtf_min": 0.412,
+  "rtf_max": 0.419,
+  "out": "bench/samples/kokoro_v1_1_sid3_zf_001_long.wav",
+  "python": "3.13.5",
+  "sherpa_onnx": "2.0.4",
+  "numpy": "2.5.5"
+}

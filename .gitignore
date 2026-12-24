@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+playwright-report/
+test-results/
+coverage/
+
+# Runtime data and local state
+data/
+*.sqlite3
+*.db
+.env
+.env.*
+!.env.example
+
+# Experimental TTS assets (large, machine-local)
+bench/.venv/
+bench/models/
+bench/samples/
+bench/logs/
+
+# OS
+.DS_Store

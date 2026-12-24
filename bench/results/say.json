@@ -1,0 +1,92 @@
+[
+  {
+    "voice": "Tingting",
+    "audio_seconds": 20.439,
+    "walls": [
+      1.422,
+      1.101,
+      1.122
+    ],
+    "rtf_median": 0.055
+  },
+  {
+    "voice": "Eddy (中文（中国大陆）)",
+    "audio_seconds": 17.497,
+    "walls": [
+      0.74,
+      0.75,
+      0.738
+    ],
+    "rtf_median": 0.042
+  },
+  {
+    "voice": "Flo (中文（中国大陆）)",
+    "audio_seconds": 17.48,
+    "walls": [
+      0.756,
+      0.678,
+      0.745
+    ],
+    "rtf_median": 0.043
+  },
+  {
+    "voice": "Grandma (中文（中国大陆）)",
+    "audio_seconds": 17.48,
+    "walls": [
+      0.681,
+      0.852,
+      0.718
+    ],
+    "rtf_median": 0.041
+  },
+  {
+    "voice": "Grandpa (中文（中国大陆）)",
+    "audio_seconds": 17.469,
+    "walls": [
+      0.751,
+      0.681,
+      0.749
+    ],
+    "rtf_median": 0.043
+  },
+  {
+    "voice": "Reed (中文（中国大陆）)",
+    "audio_seconds": 17.497,
+    "walls": [
+      0.748,
+      0.682,
+      0.794
+    ],
+    "rtf_median": 0.043
+  },
+  {
+    "voice": "Rocko (中文（中国大陆）)",
+    "audio_seconds": 17.497,
+    "walls": [
+      0.705,
+      0.752,
+      0.737
+    ],
+    "rtf_median": 0.042
+  },
+  {
+    "voice": "Sandy (中文（中国大陆）)",
+    "audio_seconds": 17.452,
+    "walls": [
+      0.754,
+      0.695,
+      0.761
+    ],
+    "rtf_median": 0.043
+  },
+  {
+    "voice": "Shelley (中文（中国大陆）)",
+    "audio_seconds": 17.48,
+    "walls": [
+      0.751,
+      0.759,
+      0.745
+    ],
+    "rtf_median": 0.043
+  }
+]

@@ -1,0 +1,237 @@
+# Sonbook — local Chinese TTS feasibility benchmark
+
+Run date: 2026-12-24 (Asia/Shanghai)
+
+All speech synthesis was **local CPU** (macOS `say` / sherpa-onnx ONNX Runtime CPU). No cloud TTS service was used. No global installs: Python packages live in `bench/.venv`, models under `bench/models`.
+
+## Host / environment
+
+| Item | Value |
+|---|---|
+| OS | macOS 15.7.9 (build 24G830), x86_64 |
+| CPU | Intel Core i5-8500 @ 3.00 GHz, 6 cores / 6 threads |
+| RAM | 16 GB |
+| Python | 3.13.5 |
+| ffmpeg / ffprobe | 7.1.1 at `/usr/local/bin` |
+| venv | `bench/.venv` (97 MB) |
+| sherpa-onnx | 2.0.4 (`sherpa-onnx-core` 2.0.4) |
+| numpy | 2.5.5 |
+| pip | 26.3.1 |
+
+`sherpa-onnx==2.0.4` has a cp313 macOS x86_64 wheel and works on Python 3.13.5. numpy is not pulled in automatically; it is needed for sample handling and was installed explicitly.
+
+## Result summary
+
+RTF = wall-clock synthesis time / produced audio duration (lower is faster). RTF columns exclude model load and use 1 warm-up followed by the median of 3 timed runs.
+
+| Engine | Model / voice | Sample rate | 90-char wall | Audio duration | **RTF** | Peak RSS |
+|---|---|---|---|---|---|---|
+| macOS `say` | `Tingting` (primary built-in) | 22.05 kHz | 1.122 s | 20.439 s | **0.055** | n/a |
+| macOS `say` | Eloquence voices (Eddy, Flo, …) | 22.05 kHz | ~0.74 s | ~17.48 s | **~0.042** | n/a |
+| sherpa-onnx Kokoro | `kokoro-multi-lang-v1_1`, sid 3 (`zf_001`), 4 threads | 24 kHz | 7.060 s | 19.270 s | **0.366** | ~691 MiB |
+| sherpa-onnx MeloTTS | `vits-melo-tts-zh_en`, 4 threads | 44.1 kHz | 3.771 s | 15.337 s | **0.246** | ~415 MiB |
+
+`say` timings are for the whole `say` process (Apple's tool offers no separate synthesis-only timing); they include process startup and voice loading. Kokoro/Melo timings are pure `generate()` time in-process; model init took ~2–5 s warm (up to ~7.3 s on the first cold run). Peak RSS is `/usr/bin/time -l` max RSS for load + one synthesis.
+
+Implication for a 1-hour book at the measured rates (single process, excluding load): `say` ≈ 3.3 min, Melo ≈ 14.8 min, Kokoro ≈ 22.0 min.
+
+## Sample text (same for all engines)
+
+90 Unicode characters / 270 UTF-8 bytes (`bench/text/sample.txt`):
+
+> 减少饮食添加的精制糖，让胰岛素降下来而逐渐改变内分泌和脑神经的回路，从身体转化能量、搭建器官组织和发挥作用的分子代谢层面着手，可能是现代人自我疗愈和改善体质，最容易也最有效的起点。
+
+Two additional texts were used for robustness checks:
+
+- `bench/text/long.txt`: 225 chars, 2 paragraphs, taken from chapter 21 ("搭配断糖的健康饮食原则") of the project EPUB; includes "50克".
+- `bench/text/edge.txt`: 110 chars, mixed Chinese/English/numbers (`110`, `18601200909`, `2025年6月18号`, `50克`, `1碗`, "machine learning", "What do you think？") to exercise text normalization.
+
+## 1) macOS built-in `say`
+
+`say -v '?' | grep zh_CN` found 9 voices:
+
+```
+Eddy (中文（中国大陆）)     Flo (中文（中国大陆）)       Grandma (中文（中国大陆）)
+Grandpa (中文（中国大陆）)  Reed (中文（中国大陆）)      Rocko (中文（中国大陆）)
+Sandy (中文（中国大陆）)    Shelley (中文（中国大陆）)   Tingting
+```
+
+**Voice actually used: `Tingting`**, Apple's standard Mandarin (zh_CN) voice. It is the only conventional Mandarin voice installed; the other eight are Apple's multi-locale Eloquence voices (the same eight names appear for every language; community voice lists, e.g. [AppleVis](https://applevis.com/guides/deep-dive-voiceover-settings-ios-ipados) and [macos-speech-server](https://github.com/niieani/macos-speech-server) list them as Eloquence). They sound distinctly legacy/formant-synthetic versus Tingting, so I kept Tingting as the primary built-in voice. No Enhanced/Premium Chinese voice was installed. One MP3 per voice is included so this call can be checked by ear.
+
+```bash
+cd /Users/wenlong.chen/code/sonbook
+mkdir -p bench/samples
+
+say -v Tingting -f bench/text/sample.txt -o /tmp/say_Tingting.aiff
+ffmpeg -y -i /tmp/say_Tingting.aiff -codec:a libmp3lame -b:a 128k -ac 1 bench/samples/say_Tingting.mp3
+```
+
+`say` output is mono 16-bit AIFF at 22.05 kHz. The AIFF intermediates were removed after MP3 conversion.
+
+Timing (3 runs per voice; full process wall time; file `bench/results/say.json`, script `bench/scripts/bench_say.py`):
+
+| Voice | Audio | Median wall | RTF |
+|---|---|---|---|
+| Tingting | 20.439 s | 1.122 s | 0.055 |
+| Eddy | 17.497 s | 0.740 s | 0.042 |
+| Flo | 17.480 s | 0.745 s | 0.043 |
+| Grandma | 17.480 s | 0.718 s | 0.041 |
+| Grandpa | 17.469 s | 0.749 s | 0.043 |
+| Reed | 17.497 s | 0.748 s | 0.043 |
+| Rocko | 17.497 s | 0.737 s | 0.042 |
+| Sandy | 17.452 s | 0.754 s | 0.043 |
+| Shelley | 17.480 s | 0.752 s | 0.043 |
+
+## 2) sherpa-onnx on CPU
+
+### Setup and models
+
+```bash
+cd /Users/wenlong.chen/code/sonbook
+python3 -m venv bench/.venv
+bench/.venv/bin/python -m pip install --upgrade pip
+bench/.venv/bin/pip install "sherpa-onnx==2.0.4" numpy
+
+mkdir -p bench/models && cd bench/models
+
+# Kokoro v1.1-zh (the Chinese/multilingual Kokoro v1.1 asset)
+curl -sSL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2
+tar xjf kokoro-multi-lang-v1_1.tar.bz2
+
+# Fallback / comparison: MeloTTS zh_en
+curl -sSL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2
+tar xjf vits-melo-tts-zh_en.tar.bz2
+```
+
+Both archives downloaded successfully from the `tts-models` release (GitHub). Download times on this host: Kokoro 118 s, Melo 73 s. Archives were removed after successful extraction; only extracted model directories remain.
+
+| Model | Archive source | Archive size | Extracted | Largest file | Sample rate | Speakers |
+|---|---|---|---|---|---|---|
+| `kokoro-multi-lang-v1_1` | [sherpa-onnx tts-models](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2) | 364,855,331 B (348 MiB) | 419 MB | `model.onnx` 325,561,476 B | 24 kHz | 103 |
+| `vits-melo-tts-zh_en` | [sherpa-onnx tts-models](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2) | 167,218,472 B (159 MiB) | 198 MB | `model.onnx` 170,429,550 B | 44.1 kHz | 1 female |
+
+### 2a) Kokoro v1.1-zh (preferred candidate)
+
+There is no separate `...-zh` archive: the asset is `kokoro-multi-lang-v1_1.tar.bz2`, and the model inside it is **kokoro v1.1-zh**, upstream [hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh). It supports Chinese + English. The sherpa-onnx model page (with the speaker map) is [kokoro-multi-lang-v1_1](https://k2-fsa.github.io/sherpa/onnx/tts/all/Chinese-English/kokoro-multi-lang-v1_1.html).
+
+Speaker IDs: English `af`/`bf` sids 0–2; Chinese female `zf_001…zf_099` sids 3–57; Chinese male `zm_009…zm_100` sids 58–102. **The default `sid=0` is an English (American female) voice, not a Chinese one.** I used `sid=3` (`zf_001`) for the primary Chinese sample and `sid=58` (`zm_009`) for a male alternative.
+
+```bash
+bench/.venv/bin/python bench/scripts/bench_tts.py \
+  --engine kokoro --model-dir bench/models/kokoro-multi-lang-v1_1 \
+  --text-file bench/text/sample.txt --sid 3 --threads 4 --runs 3 --warmup 1 \
+  --out bench/samples/kokoro_v1_1_sid3_zf_001.wav \
+  --json-out bench/results/kokoro_v1_1_sid3_t4.json
+```
+
+Config used (see `bench/scripts/bench_tts.py`):
+
+```python
+sherpa_onnx.OfflineTtsConfig(
+    model=sherpa_onnx.OfflineTtsModelConfig(
+        kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+            model=".../model.onnx",
+            voices=".../voices.bin",
+            tokens=".../tokens.txt",
+            lexicon=".../lexicon-us-en.txt,.../lexicon-zh.txt",
+        ),
+        num_threads=4,
+    ),
+    rule_fsts=".../date-zh.fst,.../number-zh.fst,.../phone-zh.fst",
+)
+```
+
+In sherpa-onnx 2.0.4 the `data_dir`/`dict_dir` fields are deprecated/ignored for Kokoro; the lexicon plus rule FSTs are the active frontend. Passing `data_dir` prints a warning and has no effect.
+
+Thread scaling with the 90-char sample (same 4-thread config, 1 warm-up + median of 3):
+
+| Threads | Median wall | Audio | RTF |
+|---|---|---|---|
+| 1 | 17.932 s | 19.268 s | 0.931 |
+| 2 | 10.922 s | 19.269 s | 0.567 |
+| **4** | **7.060 s** | 19.270 s | **0.366** |
+| 6 | 7.763 s | 19.279 s | 0.403 |
+
+4 threads is the sweet spot on this 6-thread i5-8500. More threads did not help.
+
+Robustness / consistency:
+
+| Text | Chars | Audio | Median wall | RTF |
+|---|---|---|---|---|
+| `sample.txt` | 90 | 19.270 s | 7.060 s | 0.366 |
+| `long.txt` (2 paragraphs) | 225 | 46.071 s | 19.052 s | 0.414 |
+| `edge.txt` (numbers/English) | 110 | 18.705 s | 8.168 s | 0.437 (single run) |
+
+The long two-paragraph excerpt synthesized without error as one call; the longer/mixed text is ~13% slower per audio second than the short clean text. Whether paragraph breaks produce the desired pauses needs a listening check.
+
+### 2b) MeloTTS zh_en (fallback / comparison)
+
+Model converted from [myshell-ai/MeloTTS-Chinese](https://huggingface.co/myshell-ai/MeloTTS-Chinese); docs: [vits-melo-tts-zh_en](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html). Single female speaker, Chinese + English, 44.1 kHz.
+
+```bash
+bench/.venv/bin/python bench/scripts/bench_tts.py \
+  --engine melo --model-dir bench/models/vits-melo-tts-zh_en \
+  --text-file bench/text/sample.txt --threads 4 --runs 3 --warmup 1 \
+  --out bench/samples/melo_zh_en_t4.wav \
+  --json-out bench/results/melo_zh_en_t4.json
+```
+
+Config uses `OfflineTtsVitsModelConfig` with `model.onnx`, `lexicon.txt`, `tokens.txt` (and, for compatibility, `dict_dir`; 2.0.4 logs that `dict_dir` is ignored) plus `rule_fsts="date.fst,number.fst"`.
+
+| Text | Chars | Audio | Median wall | RTF |
+|---|---|---|---|---|
+| `sample.txt` | 90 | 15.337 s | 3.771 s | 0.246 |
+| `long.txt` | 225 | 38.190 s | 9.915 s | 0.260 |
+| `edge.txt` | 110 | 15.698 s | 4.094 s | 0.261 (single run) |
+
+Melo is ~1.5× faster than Kokoro here and its output is 44.1 kHz; it also produces shorter audio for the same text (faster speaking rate).
+
+## Observed issues
+
+1. **Kokoro silently drops digits unless rule FSTs are enabled.** With only the lexicon config, the log contained `OOV word skipped: '50'` for the long text, i.e. "50克" would lose "50". The final script always enables `date-zh.fst, number-zh.fst, phone-zh.fst`; with those, the edge test (110, 18601200909, 2025年6月18号, 50克, 1碗) produced **no** OOV warnings. Treat this as mandatory for user content containing numbers.
+2. **Some punctuation is still OOV and is skipped** by both engines: Kokoro logs `（`, `）` and `——` as skipped (Melo: `（`, `）`, `—`) even with FSTs. This may slightly affect pauses/prosody. A pre-normalization step (e.g. replace parentheses/em dashes with commas) is advisable if that matters.
+3. **English inside Chinese**: the edge text's English words ("machine learning", "What do you think") produced no OOV warnings in either engine. Actual English pronunciation quality was not verified here — listen to `*_edge_mixed.*`.
+4. **Kokoro speaker 0 is English.** Use sids 3–57 for Chinese female or 58–102 for Chinese male; otherwise a Chinese sentence is spoken by an English voice.
+5. **Deprecation warnings**: sherpa-onnx 2.0.4 ignores Kokoro's `data_dir` and VITS's `dict_dir` (`... you don't need to provide dict_dir ... Ignore it`). The Melo path still passes `dict_dir`; it is harmless but can be removed. The benchmark JSON has a `use_dict` field that is only meaningful for the Melo/VITS branch.
+6. **Model load is extra**: RTF excludes model initialization. Expect ~2–5 s per process (Kokoro first cold load ~7.3 s). Keep the `OfflineTts` object alive across chunks in the app instead of spawning per paragraph.
+7. **`say --data-format` is not supported** on this macOS for these voices (it errors "This synthesizer does not support data format specifications"); use default AIFF then transcode, as done here.
+
+## Recommendation
+
+Based on the brief's preference and the measured results:
+
+- **Default neural engine: Kokoro v1.1-zh**, model `kokoro-multi-lang-v1_1` (upstream `hexgrad/Kokoro-82M-v1.1-zh`), Chinese female `sid=3` (`zf_001`) — or male `sid=58` (`zm_009`). It is the newest/best-fitting Chinese+English sherpa-onnx candidate tested, has 55 Chinese female + 45 Chinese male voices, and runs at RTF ~0.37 on 4 threads (≈22 min per hour of audio). Enable the date/number/phone rule FSTs.
+- **Speed/footprint fallback: MeloTTS zh_en** (`vits-melo-tts-zh_en`), one female voice, RTF ~0.25, 44.1 kHz. Faster and simpler to configure, but fewer voices and an older model.
+- **Instant fallback: macOS `say` with Tingting**, RTF ~0.05 with zero model download, but it is a compact system voice and the other installed zh_CN voices are legacy Eloquence voices.
+
+Caveat: **I could not judge voice naturalness** (the core decision criterion) programmatically. The samples are provided precisely so the human can A/B them. I would not commit to an engine purely from these numbers. If CPU cost of ~22 min per audio-hour is acceptable, start with Kokoro; if not, Melo or `say` are the fallbacks.
+
+Not tested, for future consideration: the `kokoro-int8-multi-lang-v1_1.tar.bz2` variant (147,052,523 B, smaller/faster potential quality trade-off) and the `sherpa-onnx-zipvoice-*-zh-en-*` models in the same release.
+
+## Samples and artifacts
+
+Playable MP3s are 128 kbps mono (converted from the WAVs with ffmpeg). WAVs are retained for the neural engines; `say` samples are MP3-only (AIFF intermediates removed).
+
+| Path | Engine / voice | Text |
+|---|---|---|
+| `samples/say_Tingting.mp3` | macOS `say`, Tingting | sample |
+| `samples/say_{Eddy,Flo,Grandma,Grandpa,Reed,Rocko,Sandy,Shelley}.mp3` | macOS `say`, Eloquence voices | sample |
+| `samples/kokoro_v1_1_sid3_zf_001.mp3` / `.wav` | Kokoro, sid 3 (zf_001) | sample |
+| `samples/kokoro_v1_1_sid58_zm_009.mp3` / `.wav` | Kokoro, sid 58 (zm_009, male) | sample |
+| `samples/kokoro_v1_1_sid3_zf_001_long.mp3` / `.wav` | Kokoro, sid 3 | long (2 paragraphs) |
+| `samples/kokoro_v1_1_edge_mixed.mp3` / `.wav` | Kokoro, sid 3 | edge (numbers/English) |
+| `samples/melo_zh_en_t4.mp3` / `.wav` | MeloTTS zh_en | sample |
+| `samples/melo_zh_en_long.mp3` / `.wav` | MeloTTS zh_en | long |
+| `samples/melo_edge_mixed.mp3` / `.wav` | MeloTTS zh_en | edge |
+
+Convert the neural-engine WAVs to the delivered MP3s with:
+
+```bash
+for f in bench/samples/kokoro_*.wav bench/samples/melo_*.wav; do
+  ffmpeg -y -hide_banner -loglevel error -i "$f" -codec:a libmp3lame -b:a 128k -ac 1 "${f%.wav}.mp3"
+done
+```
+
+Machine-readable timing data is in `bench/results/*.json`; raw sherpa-onnx stderr logs (including OOV warnings) are in `bench/logs/`; input texts are in `bench/text/`; the benchmark scripts are `bench/scripts/bench_tts.py` and `bench/scripts/bench_say.py`.
+
+Nothing outside `bench/` (including `docs/architecture.md`) was modified. Model archives were deleted after extraction; re-download commands are above.

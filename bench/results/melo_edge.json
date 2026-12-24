@@ -1,0 +1,26 @@
+{
+  "label": "",
+  "engine": "melo",
+  "model_dir": "/Users/wenlong.chen/code/sonbook/bench/models/vits-melo-tts-zh_en",
+  "text_file": "bench/text/edge.txt",
+  "text_chars": 110,
+  "sid": 0,
+  "speed": 1.0,
+  "threads": 4,
+  "use_dict": true,
+  "sample_rate": 44100,
+  "audio_seconds": 15.698,
+  "load_seconds": 3.281,
+  "warmup_runs": 0,
+  "timed_runs_wall_seconds": [
+    4.094
+  ],
+  "median_wall_seconds": 4.094,
+  "rtf_median": 0.261,
+  "rtf_min": 0.261,
+  "rtf_max": 0.261,
+  "out": "bench/samples/melo_edge_mixed.wav",
+  "python": "3.13.5",
+  "sherpa_onnx": "2.0.4",
+  "numpy": "2.5.5"
+}

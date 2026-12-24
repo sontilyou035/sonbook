@@ -1,0 +1,28 @@
+{
+  "label": "",
+  "engine": "melo",
+  "model_dir": "/Users/wenlong.chen/code/sonbook/bench/models/vits-melo-tts-zh_en",
+  "text_file": "bench/text/sample.txt",
+  "text_chars": 90,
+  "sid": 0,
+  "speed": 1.0,
+  "threads": 4,
+  "use_dict": true,
+  "sample_rate": 44100,
+  "audio_seconds": 15.337,
+  "load_seconds": 4.888,
+  "warmup_runs": 1,
+  "timed_runs_wall_seconds": [
+    3.779,
+    3.771,
+    3.767
+  ],
+  "median_wall_seconds": 3.771,
+  "rtf_median": 0.246,
+  "rtf_min": 0.246,
+  "rtf_max": 0.246,
+  "out": "bench/samples/melo_zh_en_t4.wav",
+  "python": "3.13.5",
+  "sherpa_onnx": "2.0.4",
+  "numpy": "2.5.5"
+}
