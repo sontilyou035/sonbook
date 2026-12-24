@@ -6,6 +6,7 @@ import queue
 import shutil
 import threading
 from pathlib import Path
+from typing import Callable
 
 from .epub import EpubError, ParsedBook, cover_extension, parse_epub
 from .store import Store
@@ -16,9 +17,15 @@ logger = logging.getLogger("sonbook.importer")
 class ImportWorker:
     """A single in-process worker that turns uploaded EPUBs into chapters."""
 
-    def __init__(self, store: Store, books_root: Path) -> None:
+    def __init__(
+        self,
+        store: Store,
+        books_root: Path,
+        on_ready: Callable[[str], None] | None = None,
+    ) -> None:
         self.store = store
         self.books_root = Path(books_root)
+        self.on_ready = on_ready
         self.queue: queue.Queue[str | None] = queue.Queue()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -129,6 +136,8 @@ class ImportWorker:
             cover_media_type=cover_media_type,
             chapters=chapter_rows,
         )
+        if self.on_ready is not None:
+            self.on_ready(book_id)
 
     def _fail(self, book_id: str, book_dir: Path, message: str) -> None:
         shutil.rmtree(book_dir / "chapters", ignore_errors=True)

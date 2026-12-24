@@ -7,8 +7,19 @@ import {
 } from 'react'
 import { Link } from 'react-router-dom'
 
-import { describeError, listBooks, uploadBook } from '../api'
-import type { Book, BookProgress } from '../types'
+import {
+  describeError,
+  getGeneration,
+  listBooks,
+  setGenerationPaused,
+  uploadBook,
+} from '../api'
+import {
+  generationAction,
+  generationButtonLabel,
+  generationLabel,
+} from '../generation'
+import type { Book, BookProgress, GenerationStatus } from '../types'
 
 function statusLabel(book: Book): string {
   if (book.status === 'ready') {
@@ -57,6 +68,12 @@ export function LibraryPage() {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [uploading, setUploading] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [generation, setGeneration] = useState<
+    Record<string, GenerationStatus>
+  >({})
+  const [generationBusy, setGenerationBusy] = useState<
+    Record<string, boolean>
+  >({})
 
   const refreshBooks = useCallback(async (silent = false) => {
     try {
@@ -74,6 +91,10 @@ export function LibraryPage() {
   }, [refreshBooks])
 
   const hasImporting = books?.some((book) => book.status === 'importing') ?? false
+  const readyBookIds = (books ?? [])
+    .filter((book) => book.status === 'ready')
+    .map((book) => book.id)
+  const readyBookKey = readyBookIds.join(',')
 
   useEffect(() => {
     if (!hasImporting) {
@@ -84,6 +105,78 @@ export function LibraryPage() {
     }, 400)
     return () => window.clearInterval(timer)
   }, [hasImporting, refreshBooks])
+
+  const refreshGeneration = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) {
+      setGeneration({})
+      return
+    }
+    const loaded = await Promise.all(
+      ids.map(async (id) => {
+        try {
+          return [id, await getGeneration(id)] as const
+        } catch {
+          return null
+        }
+      }),
+    )
+    setGeneration((previous) => {
+      const next: Record<string, GenerationStatus> = {}
+      for (const id of ids) {
+        if (previous[id]) {
+          next[id] = previous[id]
+        }
+      }
+      for (const item of loaded) {
+        if (item) {
+          next[item[0]] = item[1]
+        }
+      }
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    void refreshGeneration(readyBookKey ? readyBookKey.split(',') : [])
+  }, [readyBookKey, refreshGeneration])
+
+  const hasGeneratingBook = readyBookIds.some((id) => {
+    const status = generation[id]
+    return status === undefined || status.status === 'generating'
+  })
+
+  useEffect(() => {
+    if (!hasGeneratingBook) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      void refreshGeneration(readyBookKey ? readyBookKey.split(',') : [])
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [hasGeneratingBook, readyBookKey, refreshGeneration])
+
+  const toggleGeneration = useCallback(
+    async (bookId: string) => {
+      const current = generation[bookId]
+      const action = current ? generationAction(current) : null
+      if (!action) {
+        return
+      }
+      setGenerationBusy((previous) => ({ ...previous, [bookId]: true }))
+      try {
+        const updated = await setGenerationPaused(
+          bookId,
+          action === 'pause',
+        )
+        setGeneration((previous) => ({ ...previous, [bookId]: updated }))
+      } catch (error) {
+        setLoadError(describeError(error))
+      } finally {
+        setGenerationBusy((previous) => ({ ...previous, [bookId]: false }))
+      }
+    },
+    [generation],
+  )
 
   async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget
@@ -175,23 +268,39 @@ export function LibraryPage() {
           </p>
         ) : (
           <ul className="book-grid">
-            {books.map((book) => (
-              <li key={book.id}>
-                {book.status === 'ready' ? (
-                  <Link
-                    to={`/books/${book.id}`}
-                    className="book-card book-card-link"
-                    aria-label={`打开《${book.title}》`}
-                  >
-                    <BookCardContent book={book} />
-                  </Link>
-                ) : (
-                  <div className="book-card book-card-static">
-                    <BookCardContent book={book} />
-                  </div>
-                )}
-              </li>
-            ))}
+            {books.map((book) => {
+              const status = generation[book.id]
+              const action = status ? generationAction(status) : null
+              return (
+                <li key={book.id}>
+                  {book.status === 'ready' ? (
+                    <div className="book-card-shell">
+                      <Link
+                        to={`/books/${book.id}`}
+                        className="book-card book-card-link"
+                        aria-label={`打开《${book.title}》`}
+                      >
+                        <BookCardContent book={book} generation={status} />
+                      </Link>
+                      {action !== null ? (
+                        <button
+                          type="button"
+                          className="generation-toggle"
+                          disabled={generationBusy[book.id] === true}
+                          onClick={() => void toggleGeneration(book.id)}
+                        >
+                          {generationButtonLabel(action)}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="book-card book-card-static">
+                      <BookCardContent book={book} />
+                    </div>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         )}
       </section>
@@ -199,7 +308,13 @@ export function LibraryPage() {
   )
 }
 
-function BookCardContent({ book }: { book: Book }) {
+function BookCardContent({
+  book,
+  generation,
+}: {
+  book: Book
+  generation?: GenerationStatus
+}) {
   return (
     <>
       <div className="book-cover-frame">
@@ -221,6 +336,17 @@ function BookCardContent({ book }: { book: Book }) {
         ) : null}
         {book.status === 'ready' ? (
           <p className="book-progress">{progressLabel(book.progress)}</p>
+        ) : null}
+        {book.status === 'ready' && generation ? (
+          <p className={`book-generation book-generation-${generation.status}`}>
+            {generationLabel(generation)}
+            {generation.failed > 0 && generation.lastError ? (
+              <span className="generation-error">
+                {' '}
+                · {generation.lastError}
+              </span>
+            ) : null}
+          </p>
         ) : null}
       </div>
     </>

@@ -3,6 +3,7 @@ import type {
   BookProgress,
   Chapter,
   ChapterSummary,
+  GenerationStatus,
   Playback,
 } from './types'
 
@@ -103,7 +104,12 @@ export async function getPlayback(
   bookId: string,
   chapterOrdinal: number,
   sentenceOrdinal: number,
-  options: { signal?: AbortSignal; maxMs?: number; offsetMs?: number } = {},
+  options: {
+    signal?: AbortSignal
+    maxMs?: number
+    offsetMs?: number
+    priority?: 'user' | 'prefetch' | 'background'
+  } = {},
 ): Promise<Playback> {
   const query = new URLSearchParams({ from: String(sentenceOrdinal) })
   if (options.maxMs !== undefined) {
@@ -112,9 +118,28 @@ export async function getPlayback(
   if (options.offsetMs) {
     query.set('offsetMs', String(options.offsetMs))
   }
+  if (options.priority) {
+    query.set('priority', options.priority)
+  }
   return getJson<Playback>(
     `/api/books/${encodeURIComponent(bookId)}/chapters/${chapterOrdinal}/playback?${query.toString()}`,
     { cache: 'no-store', signal: options.signal },
+  )
+}
+
+export async function getGeneration(bookId: string): Promise<GenerationStatus> {
+  return getJson<GenerationStatus>(
+    `/api/books/${encodeURIComponent(bookId)}/generation`,
+  )
+}
+
+export async function setGenerationPaused(
+  bookId: string,
+  paused: boolean,
+): Promise<GenerationStatus> {
+  return getJson<GenerationStatus>(
+    `/api/books/${encodeURIComponent(bookId)}/generation/${paused ? 'pause' : 'resume'}`,
+    { method: 'POST' },
   )
 }
 

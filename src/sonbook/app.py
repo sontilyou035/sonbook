@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,10 +10,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api import router
+from .generation import GenerationService
 from .importer import ImportWorker
 from .store import Store
-from .tts import TtsService
-from .tts_providers import create_tts_provider
+from .tts import CacheKeyLocks, TtsService
+from .tts_providers import KOKORO_BACKGROUND_THREADS, create_tts_provider
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,17 +30,47 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Fas
 
     store = Store(data_path / "sonbook.sqlite3")
     store.initialize()
-    worker = ImportWorker(store, data_path / "books")
-    tts = TtsService(store, data_path, create_tts_provider(data_path))
+    key_locks = CacheKeyLocks()
+    tts = TtsService(
+        store,
+        data_path,
+        create_tts_provider(data_path),
+        key_locks=key_locks,
+    )
     tts.start()
+    background_enabled = os.environ.get(
+        "SONBOOK_BACKGROUND_GENERATION", "on"
+    ).strip().lower() not in {"off", "0", "false", "no", "disabled"}
+    if background_enabled:
+        background_tts = TtsService(
+            store,
+            data_path,
+            create_tts_provider(
+                data_path, num_threads=KOKORO_BACKGROUND_THREADS
+            ),
+            key_locks=key_locks,
+        )
+        background_tts.start()
+    else:
+        background_tts = tts
+    generation = GenerationService(
+        store, data_path, background_tts, enabled=background_enabled
+    )
+    worker = ImportWorker(
+        store, data_path / "books", on_ready=generation.notify_book_ready
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         worker.start()
+        generation.start()
         try:
             yield
         finally:
+            generation.stop()
             worker.stop()
+            if background_tts is not tts:
+                background_tts.stop()
             tts.stop()
 
     app = FastAPI(title="Sonbook", lifespan=lifespan)
@@ -46,6 +78,8 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Fas
     app.state.store = store
     app.state.worker = worker
     app.state.tts = tts
+    app.state.background_tts = background_tts
+    app.state.generation = generation
     app.state.upload_lock = threading.Lock()
     app.include_router(router)
 

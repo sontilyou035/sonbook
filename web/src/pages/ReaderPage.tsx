@@ -1,14 +1,28 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import {
   describeError,
   getBook,
   getChapter,
+  getGeneration,
   getProgress,
   listChapters,
+  setGenerationPaused,
 } from '../api'
 import { useAutoFollow } from '../autoFollow'
+import {
+  generationAction,
+  generationButtonLabel,
+  generationLabel,
+} from '../generation'
 import { useChapterPlayback } from '../playback'
 import {
   applyFontSize,
@@ -29,6 +43,7 @@ import type {
   BookProgress,
   Chapter,
   ChapterSummary,
+  GenerationStatus,
   Paragraph,
   Sentence,
 } from '../types'
@@ -159,6 +174,9 @@ export function ReaderPage() {
   const [tocOpen, setTocOpen] = useState(false)
   const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const [theme, setTheme] = useState<Theme>(() => readTheme())
+  const [generation, setGeneration] = useState<GenerationStatus | null>(null)
+  const [generationBusy, setGenerationBusy] = useState(false)
+  const [generationError, setGenerationError] = useState<string | null>(null)
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(() =>
     readPlaybackRate(),
   )
@@ -204,6 +222,53 @@ export function ReaderPage() {
     applyFontSize(fontSize)
     saveFontSize(fontSize)
   }, [fontSize])
+
+  const refreshGeneration = useCallback(async () => {
+    if (!bookId) {
+      return
+    }
+    try {
+      setGeneration(await getGeneration(bookId))
+      setGenerationError(null)
+    } catch {
+      // The ready chapter still works when status polling fails.
+    }
+  }, [bookId])
+
+  useEffect(() => {
+    setGeneration(null)
+    void refreshGeneration()
+  }, [refreshGeneration])
+
+  useEffect(() => {
+    if (generation?.status !== 'generating') {
+      return
+    }
+    const timer = window.setInterval(() => {
+      void refreshGeneration()
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [generation?.status, refreshGeneration])
+
+  const toggleGeneration = useCallback(async () => {
+    if (!bookId || !generation) {
+      return
+    }
+    const action = generationAction(generation)
+    if (!action) {
+      return
+    }
+    setGenerationBusy(true)
+    try {
+      const updated = await setGenerationPaused(bookId, action === 'pause')
+      setGeneration(updated)
+      setGenerationError(null)
+    } catch (caught) {
+      setGenerationError(describeError(caught))
+    } finally {
+      setGenerationBusy(false)
+    }
+  }, [bookId, generation])
 
   useEffect(() => {
     savePlaybackRate(playbackRate)
@@ -298,6 +363,9 @@ export function ReaderPage() {
   const chapterCount = chapters?.length ?? 0
   const previousOrdinal = ordinal > 0 ? ordinal - 1 : null
   const nextOrdinal = ordinal + 1 < chapterCount ? ordinal + 1 : null
+  const generationButtonAction = generation
+    ? generationAction(generation)
+    : null
 
   const playback: PlaybackView = {
     activeId: player.activeSentenceId,
@@ -414,6 +482,33 @@ export function ReaderPage() {
             </select>
           </label>
         </div>
+        {generation ? (
+          <div className="reader-generation">
+            <span
+              className={`generation-text generation-${generation.status}`}
+            >
+              {generationLabel(generation)}
+            </span>
+            {generation.failed > 0 && generation.lastError ? (
+              <span className="generation-error">
+                · {generation.lastError}
+              </span>
+            ) : null}
+            {generationButtonAction !== null ? (
+              <button
+                type="button"
+                className="toolbar-button generation-toggle"
+                disabled={generationBusy}
+                onClick={() => void toggleGeneration()}
+              >
+                {generationButtonLabel(generationButtonAction)}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {generationError ? (
+          <p className="generation-error">{generationError}</p>
+        ) : null}
       </header>
 
       {tocOpen ? (

@@ -17,7 +17,11 @@ from .epub import EpubError, EpubInfo, inspect_epub
 from .importer import ImportWorker
 from .playback import PlaybackOffsetError, build_playback_block
 from .store import Store
-from .tts import CACHE_KEY_PATTERN, SynthesisError
+from .tts import (
+    CACHE_KEY_PATTERN,
+    SynthesisError,
+    parse_synthesis_priority,
+)
 
 router = APIRouter(prefix="/api")
 _IMAGE_NAME = re.compile(r"^[0-9a-f]{64}\.[a-z0-9]+$")
@@ -73,6 +77,15 @@ def _get_book_or_404(store: Store, book_id: str) -> dict:
     book = store.get_book(book_id)
     if book is None:
         raise HTTPException(status_code=404, detail="找不到这本书")
+    return book
+
+
+def _get_ready_book_or_409(store: Store, book_id: str) -> dict:
+    book = _get_book_or_404(store, book_id)
+    if book["status"] == "importing":
+        raise HTTPException(status_code=409, detail="这本书还在准备中，请稍后再试")
+    if book["status"] == "failed":
+        raise HTTPException(status_code=409, detail=f"这本书导入失败：{book['error']}")
     return book
 
 
@@ -149,7 +162,33 @@ def put_progress(
         update.sentenceOrdinal,
         update.offsetMs,
     )
+    # The background queue prioritizes the chapter being listened to; a new
+    # saved position can change which chapter that is.
+    request.app.state.generation.notify()
     return _progress_public(store, book_id)
+
+
+@router.get("/books/{book_id}/generation")
+def get_generation(request: Request, book_id: str) -> dict:
+    store = _store(request)
+    _get_ready_book_or_409(store, book_id)
+    return request.app.state.generation.status(book_id)
+
+
+@router.post("/books/{book_id}/generation/pause")
+def pause_generation(request: Request, book_id: str) -> dict:
+    store = _store(request)
+    _get_ready_book_or_409(store, book_id)
+    request.app.state.generation.pause(book_id)
+    return request.app.state.generation.status(book_id)
+
+
+@router.post("/books/{book_id}/generation/resume")
+def resume_generation(request: Request, book_id: str) -> dict:
+    store = _store(request)
+    _get_ready_book_or_409(store, book_id)
+    request.app.state.generation.resume(book_id)
+    return request.app.state.generation.status(book_id)
 
 
 @router.post("/books")
@@ -178,6 +217,7 @@ async def upload_book(request: Request, file: UploadFile = File(...)) -> JSONRes
             state.upload_lock,
             data,
             info,
+            state.generation,
         )
     except OSError as exc:
         raise HTTPException(status_code=500, detail="无法保存上传的文件") from exc
@@ -191,6 +231,7 @@ def _register_upload(
     upload_lock: threading.Lock,
     data: bytes,
     info: EpubInfo,
+    generation,
 ) -> tuple[dict, int]:
     digest = hashlib.sha256(data).hexdigest()
     with upload_lock:
@@ -200,6 +241,7 @@ def _register_upload(
         if existing is not None:
             store.delete_book(existing["id"])
             shutil.rmtree(data_dir / "books" / existing["id"], ignore_errors=True)
+            generation.forget_book(existing["id"])
 
         book_id = digest[:16]
         book_dir = data_dir / "books" / book_id
@@ -298,6 +340,7 @@ def get_playback(
     from_sentence: int = Query(0, alias="from", ge=0),
     max_ms: int | None = Query(None, alias="maxMs", ge=1),
     offset_ms: int = Query(0, alias="offsetMs", ge=0),
+    priority_name: str = Query("user", alias="priority"),
 ) -> dict:
     store = _store(request)
     book = _get_book_or_404(store, book_id)
@@ -327,6 +370,10 @@ def get_playback(
         None,
     )
     try:
+        priority = parse_synthesis_priority(priority_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
         block = build_playback_block(
             request.app.state.tts,
             request.app.state.data_dir,
@@ -335,6 +382,7 @@ def get_playback(
             max_ms=max_ms,
             offset_ms=offset_ms,
             next_chapter_ordinal=next_chapter,
+            priority=priority,
         )
     except PlaybackOffsetError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

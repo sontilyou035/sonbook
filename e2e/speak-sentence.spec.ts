@@ -5,6 +5,8 @@ import type { Page } from '@playwright/test'
 
 import { expect, test } from './app-fixture'
 
+test.use({ serverEnv: { SONBOOK_BACKGROUND_GENERATION: 'off' } })
+
 const fixture = (name: string) =>
   path.resolve(process.cwd(), 'tests', 'fixtures', name)
 

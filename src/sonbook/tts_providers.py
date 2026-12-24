@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ KOKORO_REQUIRED_FILES = (
 KOKORO_VOICE = "zf_001"
 KOKORO_SID = 3
 KOKORO_THREADS = 4
+KOKORO_BACKGROUND_THREADS = 2
 KOKORO_SAMPLE_RATE = 24000
 
 
@@ -49,11 +51,16 @@ class StubTtsProvider:
         duration_ms: int = 1000,
         sample_rate: int = KOKORO_SAMPLE_RATE,
         fail_first_texts: tuple[str, ...] = (),
+        fail_times: int = 1,
+        delay_ms: int = 0,
     ) -> None:
         self.log_path = Path(log_path)
         self.duration_ms = int(duration_ms)
         self.sample_rate = int(sample_rate)
-        self._fail_first_texts = set(fail_first_texts)
+        self._fail_remaining = {
+            text: max(1, int(fail_times)) for text in fail_first_texts
+        }
+        self.delay_ms = int(delay_ms)
         self._lock = threading.Lock()
         self._identity = TtsIdentity(
             engine=STUB_ENGINE,
@@ -70,7 +77,9 @@ class StubTtsProvider:
 
     def _log(self, event: dict[str, Any]) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(event, ensure_ascii=False)
+        line = json.dumps(
+            {"at": round(time.time(), 3), **event}, ensure_ascii=False
+        )
         with self.log_path.open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
             handle.flush()
@@ -90,8 +99,9 @@ class StubTtsProvider:
     ) -> TtsAudio:
         fail = False
         with self._lock:
-            if text in self._fail_first_texts:
-                self._fail_first_texts.discard(text)
+            remaining = self._fail_remaining.get(text, 0)
+            if remaining > 0:
+                self._fail_remaining[text] = remaining - 1
                 fail = True
         self._log(
             {
@@ -105,6 +115,8 @@ class StubTtsProvider:
         )
         if fail:
             raise RuntimeError("stub 合成失败")
+        if self.delay_ms > 0:
+            time.sleep(self.delay_ms / 1000)
         duration_ms = int(params.get("duration_ms", self.duration_ms))
         sample_rate = int(params.get("sample_rate", self.sample_rate))
         return TtsAudio(
@@ -245,7 +257,9 @@ def _fail_first_texts() -> tuple[str, ...]:
     return tuple(line.strip() for line in raw.splitlines() if line.strip())
 
 
-def create_tts_provider(data_dir: Path) -> StubTtsProvider | KokoroTtsProvider:
+def create_tts_provider(
+    data_dir: Path, *, num_threads: int | None = None
+) -> StubTtsProvider | KokoroTtsProvider:
     data_dir = Path(data_dir)
     kind = os.environ.get("SONBOOK_TTS_PROVIDER", "kokoro").strip().lower()
     if kind == "stub":
@@ -253,10 +267,14 @@ def create_tts_provider(data_dir: Path) -> StubTtsProvider | KokoroTtsProvider:
             os.environ.get("SONBOOK_STUB_TTS_LOG", data_dir / STUB_TTS_LOG)
         )
         duration_ms = int(os.environ.get("SONBOOK_STUB_TTS_DURATION_MS", "1000"))
+        delay_ms = int(os.environ.get("SONBOOK_STUB_TTS_DELAY_MS", "0"))
+        fail_times = int(os.environ.get("SONBOOK_STUB_TTS_FAIL_TIMES", "1"))
         return StubTtsProvider(
             log_path=log_path,
             duration_ms=duration_ms,
             fail_first_texts=_fail_first_texts(),
+            fail_times=fail_times,
+            delay_ms=delay_ms,
         )
     if kind == "kokoro":
         model_dir = Path(
@@ -265,7 +283,10 @@ def create_tts_provider(data_dir: Path) -> StubTtsProvider | KokoroTtsProvider:
                 data_dir / "models" / KOKORO_MODEL_DIR_NAME,
             )
         ).expanduser()
-        return KokoroTtsProvider(model_dir)
+        return KokoroTtsProvider(
+            model_dir,
+            num_threads=KOKORO_THREADS if num_threads is None else num_threads,
+        )
     raise TtsUnavailableError(
         f"未知的 TTS provider：{kind}（支持 kokoro 和测试用 stub）"
     )
