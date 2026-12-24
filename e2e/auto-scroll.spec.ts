@@ -1,18 +1,9 @@
-import path from 'node:path'
-
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './app-fixture'
-
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
+import { expect, test, uploadAndOpenBook } from './app-fixture'
 
 async function openAutoScrollBook(page: Page, app: { url: string }) {
-  await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture('auto-scroll.epub'))
-  await page.getByRole('link', { name: '打开《自动滚动之书》' }).click()
+  await uploadAndOpenBook(page, app, 'auto-scroll.epub', '自动滚动之书')
   await expect(
     page.getByRole('heading', { level: 1, name: '滚动一章' }),
   ).toBeVisible()
@@ -36,13 +27,19 @@ function reading(page: Page, index: number) {
 
 async function waitForScrollToSettle(page: Page): Promise<number> {
   let previous = await scrollY(page)
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  let stableChecks = 0
+  for (let attempt = 0; attempt < 30; attempt += 1) {
     await page.waitForTimeout(100)
     const current = await scrollY(page)
     if (current === previous) {
-      return current
+      stableChecks += 1
+      if (stableChecks >= 3) {
+        return current
+      }
+      continue
     }
     previous = current
+    stableChecks = 0
   }
   return previous
 }

@@ -5,12 +5,13 @@ segment cache: every sentence segment that is not ``ready`` is pending work,
 so the queue survives a restart without a separate job table. Pause state and
 failure retry times live in SQLite as well.
 
-Ordering is computed on every pick: the chapter currently being listened to
-first (from the saved progress row, with the most recently updated book
-winning), then later chapters of that book, then its earlier chapters, then
-the other books by recency. Background synthesis runs at
-``SynthesisPriority.BACKGROUND`` so a user click or client prefetch never
-waits for the backlog.
+Ordering is computed on every pick: the chapter currently viewed or listened
+to first (the viewer's selected chapter when present, otherwise the saved
+progress row), then later chapters of that book, then its earlier chapters,
+then the other books by activity recency. The viewed-chapter hint is stored
+separately from listening progress so opening a chapter never moves the
+resume position. Background synthesis runs at ``SynthesisPriority.BACKGROUND``
+so a user click or client prefetch never waits for the backlog.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .playback import split_sentence_pieces
+from .content import chapter_sentences, plan_sentence_pieces
 from .tts import (
     SynthesisCancelled,
     SynthesisError,
@@ -215,18 +216,10 @@ class GenerationService:
                     book_id,
                 )
                 continue
-            sentences = [
-                sentence
-                for paragraph in content.get("paragraphs", [])
-                for sentence in paragraph.get("sentences", [])
-            ]
+            sentences = chapter_sentences(content)
             for index, sentence in enumerate(sentences):
                 text = sentence.get("text", "")
-                if index == 0:
-                    pieces = split_sentence_pieces(text)
-                else:
-                    stripped = text.strip()
-                    pieces = [stripped] if stripped else []
+                pieces = plan_sentence_pieces(text, split_long=index == 0)
                 for piece in pieces:
                     normalized = normalize_text(piece)
                     if not normalized:
@@ -258,32 +251,47 @@ class GenerationService:
             )
 
     def _ordered_books(
-        self, progress_by_book: dict[str, dict]
+        self,
+        progress_by_book: dict[str, dict],
+        view_by_book: dict[str, dict],
     ) -> list[dict]:
         ready = [
             book
             for book in self.store.list_books()
             if book["status"] == "ready"
         ]
-        with_progress = [
-            book for book in ready if book["id"] in progress_by_book
+
+        def activity_at(book_id: str) -> str | None:
+            stamps = [
+                row["updated_at"]
+                for row in (
+                    progress_by_book.get(book_id),
+                    view_by_book.get(book_id),
+                )
+                if row is not None
+            ]
+            return max(stamps) if stamps else None
+
+        with_activity = [
+            book for book in ready if activity_at(book["id"]) is not None
         ]
-        without_progress = [
-            book for book in ready if book["id"] not in progress_by_book
+        without_activity = [
+            book for book in ready if activity_at(book["id"]) is None
         ]
-        with_progress.sort(
-            key=lambda book: progress_by_book[book["id"]]["updated_at"],
+        with_activity.sort(
+            key=lambda book: activity_at(book["id"]),
             reverse=True,
         )
-        without_progress.sort(
+        without_activity.sort(
             key=lambda book: book["created_at"], reverse=True
         )
-        return with_progress + without_progress
+        return with_activity + without_activity
 
     def _ordered_plan(
         self,
         plan: tuple[PlannedSegment, ...],
         progress: dict | None,
+        viewed_chapter: int | None,
     ) -> list[PlannedSegment]:
         by_chapter: dict[int, list[PlannedSegment]] = {}
         for entry in plan:
@@ -291,9 +299,12 @@ class GenerationService:
         if not by_chapter:
             return []
 
-        current_chapter = (
-            progress["chapter_ordinal"] if progress is not None else 0
-        )
+        if viewed_chapter is not None:
+            current_chapter = viewed_chapter
+        elif progress is not None:
+            current_chapter = progress["chapter_ordinal"]
+        else:
+            current_chapter = 0
         chapter_ordinals = sorted(by_chapter)
         if current_chapter in by_chapter:
             later = [c for c in chapter_ordinals if c > current_chapter]
@@ -332,11 +343,14 @@ class GenerationService:
         progress_by_book = {
             row["book_id"]: row for row in self.store.list_progress()
         }
+        view_by_book = {
+            row["book_id"]: row for row in self.store.list_view_states()
+        }
         now = datetime.now(timezone.utc)
         next_retry: datetime | None = None
         with self._condition:
             paused = set(self._paused)
-        for book in self._ordered_books(progress_by_book):
+        for book in self._ordered_books(progress_by_book, view_by_book):
             if book["id"] in paused:
                 continue
             plan = self._plan(book["id"])
@@ -345,8 +359,12 @@ class GenerationService:
             statuses = self.store.get_segments(
                 [entry.cache_key for entry in plan]
             )
+            viewed = view_by_book.get(book["id"])
+            viewed_chapter = (
+                viewed["chapter_ordinal"] if viewed is not None else None
+            )
             for entry in self._ordered_plan(
-                plan, progress_by_book.get(book["id"])
+                plan, progress_by_book.get(book["id"]), viewed_chapter
             ):
                 segment = statuses.get(entry.cache_key)
                 if segment is not None and segment["status"] == "ready":

@@ -22,6 +22,12 @@ export interface BookProgress {
   updatedAt: string | null
 }
 
+export interface ChapterView {
+  bookId: string
+  chapterOrdinal: number
+  updatedAt: string
+}
+
 export interface Book {
   id: string
   title: string

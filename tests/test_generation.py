@@ -459,6 +459,73 @@ def test_saving_progress_to_another_chapter_reprioritizes_the_queue(
     ]
 
 
+def test_opening_a_chapter_reprioritizes_the_queue_without_changing_progress(
+    server_factory, tmp_path, upload, wait_for_import, tts_calls
+):
+    data_dir = tmp_path / "generation-viewed-chapter"
+    setup = server_factory(
+        data_dir, env={"SONBOOK_BACKGROUND_GENERATION": "off"}
+    )
+    with httpx.Client(base_url=setup.base_url, timeout=30.0) as client:
+        book = wait_for_import(
+            client, upload(client, "toc-grouped.epub").json()["id"]
+        )
+        saved = client.put(
+            f"/api/books/{book['id']}/progress",
+            json={
+                "chapterOrdinal": 0,
+                "sentenceOrdinal": 1,
+                "offsetMs": 300,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        progress_before = saved.json()
+
+        viewed = client.put(
+            f"/api/books/{book['id']}/view",
+            json={"chapterOrdinal": 1},
+        )
+        assert viewed.status_code == 200, viewed.text
+        assert viewed.json()["chapterOrdinal"] == 1
+        assert client.put(
+            f"/api/books/{book['id']}/view",
+            json={"chapterOrdinal": 99},
+        ).status_code == 404
+        assert client.put(
+            "/api/books/nope/view",
+            json={"chapterOrdinal": 0},
+        ).status_code == 404
+        assert (
+            client.put(
+                f"/api/books/{book['id']}/view",
+                json={"chapterOrdinal": -1},
+            ).status_code
+            == 422
+        )
+        # Viewing a chapter is only a generation hint; the resume position is
+        # still the listening progress.
+        assert client.get(f"/api/books/{book['id']}/progress").json() == progress_before
+    setup.stop()
+
+    running = server_factory(data_dir)
+    with httpx.Client(base_url=running.base_url, timeout=30.0) as client:
+        _wait_for_generation(
+            client, book["id"], lambda value: value["status"] == "completed"
+        )
+        assert client.get(f"/api/books/{book['id']}/progress").json() == progress_before
+
+    assert _synthesized_texts(tts_calls, data_dir) == [
+        # The viewed chapter wins even though the saved listening progress is
+        # in chapter 0.
+        "第二章内容。",
+        # Then the earlier chapter, starting at the saved listened sentence.
+        "第一章第二段。",
+        "第一章节外小节",
+        "续篇内容。",
+        "第一章第一段。",
+    ]
+
+
 def test_background_failure_is_recorded_and_retried(
     server_factory, upload, wait_for_import, tts_calls
 ):

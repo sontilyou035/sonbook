@@ -1,42 +1,19 @@
-import path from 'node:path'
-
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './app-fixture'
-
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
+import {
+  audioElement as audio,
+  expect,
+  isAudioPaused as paused,
+  sentenceContaining as sentence,
+  test,
+  uploadAndOpenBook as openBook,
+} from './app-fixture'
 
 type Progress = {
   chapterOrdinal: number | null
   chapterTitle: string | null
   sentenceOrdinal: number | null
   offsetMs: number | null
-}
-
-async function openBook(
-  page: Page,
-  app: { url: string },
-  fixtureName: string,
-  bookTitle: string,
-) {
-  await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture(fixtureName))
-  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
-}
-
-function sentence(page: Page, text: string) {
-  return page.locator('.sentence').filter({ hasText: text })
-}
-
-function audio(page: Page) {
-  return page.locator('audio')
-}
-
-function paused(page: Page) {
-  return audio(page).evaluate((element) => (element as HTMLAudioElement).paused)
 }
 
 async function readProgress(

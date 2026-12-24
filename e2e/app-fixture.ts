@@ -4,10 +4,70 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
-import { test as base, expect } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
 
 const REPO_ROOT = process.cwd()
 const LAUNCHER = path.join(REPO_ROOT, 'Sonbook.command')
+export const uploadInput = 'input[type="file"]'
+
+export function fixturePath(name: string): string {
+  return path.resolve(REPO_ROOT, 'tests', 'fixtures', name)
+}
+
+export async function uploadAndOpenBook(
+  page: Page,
+  app: { url: string },
+  fixtureName: string,
+  bookTitle: string,
+): Promise<void> {
+  await page.goto(app.url)
+  await page.locator(uploadInput).setInputFiles(fixturePath(fixtureName))
+  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
+}
+
+export function sentenceByText(page: Page, text: string) {
+  return page.getByText(text, { exact: true })
+}
+
+export function sentenceContaining(page: Page, text: string) {
+  return page.locator('.sentence').filter({ hasText: text })
+}
+
+export function audioElement(page: Page) {
+  return page.locator('audio')
+}
+
+export function audioCurrentTime(page: Page): Promise<number> {
+  return audioElement(page).evaluate(
+    (element) => (element as HTMLAudioElement).currentTime,
+  )
+}
+
+export function isAudioPaused(page: Page): Promise<boolean> {
+  return audioElement(page).evaluate(
+    (element) => (element as HTMLAudioElement).paused,
+  )
+}
+
+export function audioPlaybackRate(page: Page): Promise<number> {
+  return audioElement(page).evaluate(
+    (element) => (element as HTMLAudioElement).playbackRate,
+  )
+}
+
+export function stubSynthesizedTexts(dataDir: string): string[] {
+  const logPath = path.join(dataDir, 'stub-tts-calls.jsonl')
+  if (!fs.existsSync(logPath)) {
+    return []
+  }
+  return fs
+    .readFileSync(logPath, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { event: string; text?: string })
+    .filter((event) => event.event === 'synthesize' && event.text)
+    .map((event) => event.text as string)
+}
 
 type AppServer = {
   url: string

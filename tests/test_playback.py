@@ -155,15 +155,15 @@ def test_max_ms_packs_consecutive_sentences_into_one_accurate_block(
         for sentence in paragraph["sentences"]
     ]
 
-    response = _playback(client, book["id"], 0, max_ms=3000)
+    response = _playback(client, book["id"], 0, max_ms=3300)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["timeline"] == [
         {"sentenceOrdinal": sentences[0]["ordinal"], "startMs": 0, "endMs": 1000},
-        {"sentenceOrdinal": sentences[1]["ordinal"], "startMs": 1000, "endMs": 2000},
-        {"sentenceOrdinal": sentences[2]["ordinal"], "startMs": 2000, "endMs": 3000},
+        {"sentenceOrdinal": sentences[1]["ordinal"], "startMs": 1150, "endMs": 2150},
+        {"sentenceOrdinal": sentences[2]["ordinal"], "startMs": 2300, "endMs": 3300},
     ]
-    assert body["durationMs"] == 3000
+    assert body["durationMs"] == 3300
     assert body["next"] == {"sentenceOrdinal": sentences[3]["ordinal"], "offsetMs": 0}
     assert body["chapterEnd"] is False
     assert body["nextChapterOrdinal"] == 1
@@ -171,7 +171,7 @@ def test_max_ms_packs_consecutive_sentences_into_one_accurate_block(
     audio = _audio_fetch(client, body)
     assert not audio.content.startswith(b"RIFF")
     assert _probe_audio(audio.content) == {
-        "duration_ms": 3000,
+        "duration_ms": 3300,
         "codec": "aac",
         "sample_rate": 24000,
         "channels": 1,
@@ -184,7 +184,7 @@ def test_max_ms_packs_consecutive_sentences_into_one_accurate_block(
     ]
     assert synthesized == [sentence["text"] for sentence in sentences[:3]]
 
-    again = _playback(client, book["id"], 0, max_ms=3000)
+    again = _playback(client, book["id"], 0, max_ms=3300)
     assert again.status_code == 200, again.text
     assert again.json()["audioUrl"] == body["audioUrl"]
     assert client.get(again.json()["audioUrl"]).content == audio.content
@@ -193,6 +193,41 @@ def test_max_ms_packs_consecutive_sentences_into_one_accurate_block(
         for event in tts_calls(server.data_dir)
         if event["event"] == "synthesize"
     ] == synthesized
+
+
+def test_sentence_gap_is_in_the_assembled_audio_and_the_timeline(
+    client, upload, wait_for_import
+):
+    book, chapter = _ready_book(
+        client, upload, wait_for_import, filename="toc-grouped.epub"
+    )
+    sentences = [
+        sentence
+        for paragraph in chapter["paragraphs"]
+        for sentence in paragraph["sentences"]
+    ]
+    assert len(sentences) == 4
+
+    response = _playback(client, book["id"], 0, max_ms=60000)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["timeline"] == [
+        {"sentenceOrdinal": 0, "startMs": 0, "endMs": 1000},
+        {"sentenceOrdinal": 1, "startMs": 1150, "endMs": 2150},
+        {"sentenceOrdinal": 2, "startMs": 2300, "endMs": 3300},
+        {"sentenceOrdinal": 3, "startMs": 3450, "endMs": 4450},
+    ]
+    assert body["durationMs"] == 4450
+    assert body["next"] is None
+    assert body["chapterEnd"] is True
+
+    audio = _audio_fetch(client, body)
+    assert _probe_audio(audio.content) == {
+        "duration_ms": 4450,
+        "codec": "aac",
+        "sample_rate": 24000,
+        "channels": 1,
+    }
 
 
 def test_a_long_sentence_is_split_at_a_comma_and_keeps_one_sentence_timeline(
@@ -232,15 +267,15 @@ def test_a_long_sentence_is_split_at_a_comma_and_keeps_one_sentence_timeline(
     assert later_long_sentence == "这是一个出现在后面的非常非常长的句子，它真的不应该在播放块里被切开。"
     assert body["timeline"] == [
         {"sentenceOrdinal": first_sentence["ordinal"], "startMs": 0, "endMs": 1000},
-        {"sentenceOrdinal": first_sentence["ordinal"], "startMs": 1000, "endMs": 2000},
-        {"sentenceOrdinal": 1, "startMs": 2000, "endMs": 3000},
-        {"sentenceOrdinal": 2, "startMs": 3000, "endMs": 4000},
+        {"sentenceOrdinal": first_sentence["ordinal"], "startMs": 1150, "endMs": 2150},
+        {"sentenceOrdinal": 1, "startMs": 2300, "endMs": 3300},
+        {"sentenceOrdinal": 2, "startMs": 3450, "endMs": 4450},
     ]
-    assert body["durationMs"] == 4000
+    assert body["durationMs"] == 4450
     assert body["next"] is None
     assert body["chapterEnd"] is True
     assert body["nextChapterOrdinal"] == 1
-    assert _probe_audio(_audio_fetch(client, body).content)["duration_ms"] == 4000
+    assert _probe_audio(_audio_fetch(client, body).content)["duration_ms"] == 4450
 
     synthesized = [
         event["text"]
@@ -346,8 +381,8 @@ def test_cursor_offset_continues_a_split_sentence_from_the_suffix(
     ).json()
     assert block["timeline"] == [
         {"sentenceOrdinal": 0, "startMs": 0, "endMs": 1000},
-        {"sentenceOrdinal": 1, "startMs": 1000, "endMs": 2000},
-        {"sentenceOrdinal": 2, "startMs": 2000, "endMs": 3000},
+        {"sentenceOrdinal": 1, "startMs": 1150, "endMs": 2150},
+        {"sentenceOrdinal": 2, "startMs": 2300, "endMs": 3300},
     ]
     assert block["chapterEnd"] is True
     assert block["next"] is None
@@ -433,6 +468,26 @@ def test_footnote_markers_stay_in_the_text_but_are_not_sent_to_tts(
 
     visible = client.get(f"/api/books/{book['id']}/chapters/0").json()
     assert _sentence(visible, "带脚注的句子[1]后续文字。")["id"] == sentence["id"]
+
+
+def test_bare_superscript_footnote_numbers_are_shown_but_not_synthesized(
+    client, upload, wait_for_import, server, tts_calls
+):
+    book, chapter = _ready_book(
+        client, upload, wait_for_import, filename="footnote-sup.epub"
+    )
+    sentence = _sentence(chapter, "裸上标[2]之后的文字。")
+
+    response = _playback(client, book["id"], sentence["ordinal"])
+    assert response.status_code == 200, response.text
+
+    synthesized = [
+        event["text"]
+        for event in tts_calls(server.data_dir)
+        if event["event"] == "synthesize"
+    ]
+    assert synthesized == ["裸上标之后的文字。"]
+    assert all("2" not in text for text in synthesized)
 
 
 def test_model_warms_once_and_every_sentence_uses_one_voice(

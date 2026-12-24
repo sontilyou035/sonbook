@@ -1,6 +1,10 @@
-import path from 'node:path'
-
-import { expect, test } from './app-fixture'
+import {
+  expect,
+  fixturePath,
+  stubSynthesizedTexts,
+  test,
+  uploadInput,
+} from './app-fixture'
 
 test.use({
   serverEnv: {
@@ -9,17 +13,12 @@ test.use({
   },
 })
 
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
-
 test('书库和阅读页显示后台生成状态，可暂停与恢复，暂停时前台仍可播放', async ({
   app,
   page,
 }) => {
   await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture('toc-grouped.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('toc-grouped.epub'))
 
   await expect(page.getByText(/后台生成中/)).toBeVisible()
   const pause = page.getByRole('button', { name: '暂停生成', exact: true })
@@ -89,7 +88,7 @@ test('用户点句播放用 user 优先级，下一块预取用 prefetch 优先�
   })
 
   await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture('toc-grouped.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('toc-grouped.epub'))
   await page
     .getByRole('link', { name: '打开《目录分组之书》' })
     .click()
@@ -119,4 +118,62 @@ test('用户点句播放用 user 优先级，下一块预取用 prefetch 优先�
         !url.searchParams.has('maxMs'),
     ),
   ).toBe(true)
+})
+
+test('通过目录跳章会设置当前查看章节并重排后台队列，但不改动听书进度', async ({
+  app,
+  page,
+}) => {
+  await page.goto(app.url)
+  await page.locator(uploadInput).setInputFiles(fixturePath('toc-grouped.epub'))
+  const bookLink = page.getByRole('link', { name: '打开《目录分组之书》' })
+  await expect(bookLink).toBeVisible()
+  const href = await bookLink.getAttribute('href')
+  const bookId = href!.split('/').pop()!
+  const paused = await page.request.post(
+    `${app.url}/api/books/${bookId}/generation/pause`,
+  )
+  expect(paused.ok()).toBe(true)
+  // Let a sentence already in flight finish before taking the baseline.
+  await page.waitForTimeout(800)
+  const before = stubSynthesizedTexts(app.dataDir)
+
+  await bookLink.click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: '目录' }).click()
+  const toc = page.getByRole('navigation', { name: '目录' })
+  const viewResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      url.pathname === `/api/books/${bookId}/view` &&
+      response.request().method() === 'PUT'
+    )
+  })
+  await toc.getByRole('link', { name: '第二章 收尾' }).click()
+  expect((await viewResponse).status()).toBe(200)
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第二章 收尾' }),
+  ).toBeVisible()
+
+  const resumed = await page.request.post(
+    `${app.url}/api/books/${bookId}/generation/resume`,
+  )
+  expect(resumed.ok()).toBe(true)
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(
+        `${app.url}/api/books/${bookId}/generation`,
+      )
+      return ((await response.json()) as { status: string }).status
+    })
+    .toBe('completed')
+
+  const after = stubSynthesizedTexts(app.dataDir)
+  expect(after.slice(before.length)[0]).toBe('第二章内容。')
+  const progress = (await (
+    await page.request.get(`${app.url}/api/books/${bookId}/progress`)
+  ).json()) as { chapterOrdinal: number | null }
+  expect(progress.chapterOrdinal).toBeNull()
 })

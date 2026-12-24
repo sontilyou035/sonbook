@@ -1,11 +1,4 @@
-import path from 'node:path'
-
-import { expect, test } from './app-fixture'
-
-const fixture = (name: string) =>
-  path.resolve(process.cwd(), 'tests', 'fixtures', name)
-
-const uploadInput = 'input[type="file"]'
+import { expect, fixturePath, test, uploadInput } from './app-fixture'
 
 test('上传 EPUB 后，书库显示封面和书名，并能打开章节纵向阅读', async ({
   app,
@@ -22,7 +15,7 @@ test('上传 EPUB 后，书库显示封面和书名，并能打开章节纵向�
   await expect(page.getByRole('heading', { name: 'Sonbook' })).toBeVisible()
   await expect(page.getByText('书库还空着')).toBeVisible()
 
-  await page.locator(uploadInput).setInputFiles(fixture('first-book.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('first-book.epub'))
   await expect(page.getByText(/正在导入/)).toBeVisible()
 
   const firstBook = page.getByRole('link', { name: '打开《测试之书》' })
@@ -35,7 +28,7 @@ test('上传 EPUB 后，书库显示封面和书名，并能打开章节纵向�
     )
     .toBeGreaterThan(0)
 
-  await page.locator(uploadInput).setInputFiles(fixture('second-book.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('second-book.epub'))
   await expect(page.getByRole('link', { name: '打开《另一本书》' })).toBeVisible()
   await expect(page.getByRole('link', { name: '打开《测试之书》' })).toBeVisible()
 
@@ -69,11 +62,11 @@ test('上传 EPUB 后，书库显示封面和书名，并能打开章节纵向�
 
 test('重复上传同一本 EPUB 不新增书库条目', async ({ app, page }) => {
   await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture('first-book.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('first-book.epub'))
   const firstBook = page.getByRole('link', { name: '打开《测试之书》' })
   await expect(firstBook).toBeVisible()
 
-  await page.locator(uploadInput).setInputFiles(fixture('first-book.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('first-book.epub'))
   await expect(page.getByText(/已经在书库中/)).toBeVisible()
   await expect(page.getByRole('link', { name: '打开《测试之书》' })).toHaveCount(1)
   await expect(
@@ -86,19 +79,19 @@ test('不支持、损坏或解析失败的 EPUB 显示明确错误且书库不�
   page,
 }) => {
   await page.goto(app.url)
-  await page.locator(uploadInput).setInputFiles(fixture('first-book.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('first-book.epub'))
   const goodBook = page.getByRole('link', { name: '打开《测试之书》' })
   await expect(goodBook).toBeVisible()
 
-  await page.locator(uploadInput).setInputFiles(fixture('notes.txt'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('notes.txt'))
   await expect(page.getByRole('alert')).toContainText('只支持 EPUB')
   await expect(goodBook).toBeVisible()
 
-  await page.locator(uploadInput).setInputFiles(fixture('damaged.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('damaged.epub'))
   await expect(page.getByRole('alert')).toContainText('损坏')
   await expect(goodBook).toBeVisible()
 
-  await page.locator(uploadInput).setInputFiles(fixture('malformed-chapter.epub'))
+  await page.locator(uploadInput).setInputFiles(fixturePath('malformed-chapter.epub'))
   await expect(page.getByText('导入失败')).toBeVisible()
   await expect(page.getByText(/无法解析/)).toBeVisible()
   await expect(page.getByText('损坏的章节')).toBeVisible()

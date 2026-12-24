@@ -9,9 +9,7 @@ import { Link } from 'react-router-dom'
 
 import {
   describeError,
-  getGeneration,
   listBooks,
-  setGenerationPaused,
   uploadBook,
 } from '../api'
 import {
@@ -20,6 +18,7 @@ import {
   generationLabel,
 } from '../generation'
 import type { Book, BookProgress, GenerationStatus } from '../types'
+import { useGenerationStatuses } from '../useGenerationStatuses'
 
 function statusLabel(book: Book): string {
   if (book.status === 'ready') {
@@ -68,13 +67,6 @@ export function LibraryPage() {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [uploading, setUploading] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [generation, setGeneration] = useState<
-    Record<string, GenerationStatus>
-  >({})
-  const [generationBusy, setGenerationBusy] = useState<
-    Record<string, boolean>
-  >({})
-
   const refreshBooks = useCallback(async (silent = false) => {
     try {
       setBooks(await listBooks())
@@ -106,77 +98,12 @@ export function LibraryPage() {
     return () => window.clearInterval(timer)
   }, [hasImporting, refreshBooks])
 
-  const refreshGeneration = useCallback(async (ids: string[]) => {
-    if (ids.length === 0) {
-      setGeneration({})
-      return
-    }
-    const loaded = await Promise.all(
-      ids.map(async (id) => {
-        try {
-          return [id, await getGeneration(id)] as const
-        } catch {
-          return null
-        }
-      }),
-    )
-    setGeneration((previous) => {
-      const next: Record<string, GenerationStatus> = {}
-      for (const id of ids) {
-        if (previous[id]) {
-          next[id] = previous[id]
-        }
-      }
-      for (const item of loaded) {
-        if (item) {
-          next[item[0]] = item[1]
-        }
-      }
-      return next
-    })
-  }, [])
-
-  useEffect(() => {
-    void refreshGeneration(readyBookKey ? readyBookKey.split(',') : [])
-  }, [readyBookKey, refreshGeneration])
-
-  const hasGeneratingBook = readyBookIds.some((id) => {
-    const status = generation[id]
-    return status === undefined || status.status === 'generating'
-  })
-
-  useEffect(() => {
-    if (!hasGeneratingBook) {
-      return
-    }
-    const timer = window.setInterval(() => {
-      void refreshGeneration(readyBookKey ? readyBookKey.split(',') : [])
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [hasGeneratingBook, readyBookKey, refreshGeneration])
-
-  const toggleGeneration = useCallback(
-    async (bookId: string) => {
-      const current = generation[bookId]
-      const action = current ? generationAction(current) : null
-      if (!action) {
-        return
-      }
-      setGenerationBusy((previous) => ({ ...previous, [bookId]: true }))
-      try {
-        const updated = await setGenerationPaused(
-          bookId,
-          action === 'pause',
-        )
-        setGeneration((previous) => ({ ...previous, [bookId]: updated }))
-      } catch (error) {
-        setLoadError(describeError(error))
-      } finally {
-        setGenerationBusy((previous) => ({ ...previous, [bookId]: false }))
-      }
-    },
-    [generation],
-  )
+  const {
+    statuses: generation,
+    busy: generationBusy,
+    errors: generationErrors,
+    toggle: toggleGeneration,
+  } = useGenerationStatuses(readyBookKey ? readyBookKey.split(',') : [])
 
   async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget
@@ -250,6 +177,11 @@ export function LibraryPage() {
             {loadError}
           </p>
         ) : null}
+        {Object.entries(generationErrors).map(([bookId, message]) => (
+          <p key={bookId} className="alert" role="alert">
+            {message}
+          </p>
+        ))}
       </div>
 
       <section aria-labelledby="library-title">

@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from .content import chapter_sentences
 from .epub import EpubError, EpubInfo, inspect_epub
 from .importer import ImportWorker
 from .playback import PlaybackOffsetError, build_playback_block
@@ -35,6 +36,10 @@ class ProgressUpdate(BaseModel):
     chapterOrdinal: int = Field(ge=0)
     sentenceOrdinal: int = Field(ge=0)
     offsetMs: int = Field(ge=0)
+
+
+class ChapterViewUpdate(BaseModel):
+    chapterOrdinal: int = Field(ge=0)
 
 
 def _progress_public(store: Store, book_id: str) -> dict:
@@ -150,9 +155,7 @@ def put_progress(
     book = _get_book_or_404(store, book_id)
     _chapter, content = _read_chapter(request, store, book, update.chapterOrdinal)
     sentence_ordinals = {
-        sentence.get("ordinal")
-        for paragraph in content.get("paragraphs", [])
-        for sentence in paragraph.get("sentences", [])
+        sentence.get("ordinal") for sentence in chapter_sentences(content)
     }
     if update.sentenceOrdinal not in sentence_ordinals:
         raise HTTPException(status_code=404, detail="找不到这个句子")
@@ -166,6 +169,24 @@ def put_progress(
     # saved position can change which chapter that is.
     request.app.state.generation.notify()
     return _progress_public(store, book_id)
+
+
+@router.put("/books/{book_id}/view")
+def put_chapter_view(
+    request: Request, book_id: str, update: ChapterViewUpdate
+) -> dict:
+    store = _store(request)
+    book = _get_book_or_404(store, book_id)
+    _read_chapter(request, store, book, update.chapterOrdinal)
+    view = store.save_view_state(book_id, update.chapterOrdinal)
+    # The background queue prioritizes the chapter on screen, which is not
+    # necessarily the chapter in the saved listening position.
+    request.app.state.generation.notify()
+    return {
+        "bookId": book_id,
+        "chapterOrdinal": view["chapter_ordinal"],
+        "updatedAt": view["updated_at"],
+    }
 
 
 @router.get("/books/{book_id}/generation")
@@ -345,11 +366,7 @@ def get_playback(
     store = _store(request)
     book = _get_book_or_404(store, book_id)
     _chapter, content = _read_chapter(request, store, book, ordinal)
-    sentences = [
-        sentence
-        for paragraph in content.get("paragraphs", [])
-        for sentence in paragraph.get("sentences", [])
-    ]
+    sentences = chapter_sentences(content)
     index = next(
         (
             position
