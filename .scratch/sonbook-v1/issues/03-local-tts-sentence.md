@@ -4,12 +4,16 @@
 
 **Blocked by:** 01（能上传、能读、能重启：第一条竖切）.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 在阅读页点击某个句子会播放该句子的音频；生产路径使用本地 Kokoro，不把文本发给任何云端服务。
-- [ ] 播放时该句子被标记为当前跟读高亮。
-- [ ] 再次播放已生成过的句子使用缓存，不重新合成（可用测试专用 stub 的调用次数验证）。
-- [ ] 模型只在服务启动时加载/预热一次，不按句子重复加载；整本书使用固定音色。
-- [ ] 合成失败时页面针对该句子显示明确错误，并提供可用的重试。
-- [ ] 点击另一个句子时，播放切换到新的句子，不以旧句继续。
-- [ ] 两个已确认的 seam 使用结果确定的 stub TTS provider 覆盖上述相关行为；真实 Kokoro 的手动冒烟结果作为验收证据。
+- [x] 在阅读页点击某个句子会播放该句子的音频；生产路径使用本地 Kokoro，不把文本发给任何云端服务。
+- [x] 播放时该句子被标记为当前跟读高亮。
+- [x] 再次播放已生成过的句子使用缓存，不重新合成（可用测试专用 stub 的调用次数验证）。
+- [x] 模型只在服务启动时加载/预热一次，不按句子重复加载；整本书使用固定音色。
+- [x] 合成失败时页面针对该句子显示明确错误，并提供可用的重试。
+- [x] 点击另一个句子时，播放切换到新的句子，不以旧句继续。
+- [x] 两个已确认的 seam 使用结果确定的 stub TTS provider 覆盖上述相关行为；真实 Kokoro 的手动冒烟结果作为验收证据。
+
+## Comments
+
+Implemented on `integration/sonbook-v1`. Final verification: 45 pytest tests and 31 Chromium Playwright tests passed; a real Kokoro smoke produced the first chapter start in 1.46s after a warm-up. Code review findings were addressed in the review-fix pass. Known residual limitations are recorded in the final report and README.

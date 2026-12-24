@@ -4,11 +4,15 @@
 
 **Blocked by:** 04（连续听一章：播放块、时间线与预取）.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 上一句/下一句控制把播放移动到相邻句子并保持跟读高亮一致。
-- [ ] 语速可在 0.75–2.0 间调整；播放中改变语速时跟读高亮仍准确。
-- [ ] 语速选择在刷新页面后保留。
-- [ ] 章节在播放中结束时，自动进入下一章并继续播放；最后一章结束时停止。
-- [ ] 手动暂停时不触发自动下一章；只有播放到章末才自动衔接。
-- [ ] 相关行为在浏览器 seam 有测试；章节结束判断由 API 行为支撑。
+- [x] 上一句/下一句控制把播放移动到相邻句子并保持跟读高亮一致。
+- [x] 语速可在 0.75–2.0 间调整；播放中改变语速时跟读高亮仍准确。
+- [x] 语速选择在刷新页面后保留。
+- [x] 章节在播放中结束时，自动进入下一章并继续播放；最后一章结束时停止。
+- [x] 手动暂停时不触发自动下一章；只有播放到章末才自动衔接。
+- [x] 相关行为在浏览器 seam 有测试；章节结束判断由 API 行为支撑。
+
+## Comments
+
+Implemented on `integration/sonbook-v1`. Final verification: 45 pytest tests and 31 Chromium Playwright tests passed; a real Kokoro smoke produced the first chapter start in 1.46s after a warm-up. Code review findings were addressed in the review-fix pass. Known residual limitations are recorded in the final report and README.
