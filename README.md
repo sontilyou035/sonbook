@@ -1,6 +1,6 @@
 # Sonbook
 
-只给自己用的本地 EPUB 听书器。当前版本（ticket 02 + 03）可以完成真实样书的阅读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持；在阅读页点任意句子，用本机的 Kokoro v1.1-zh 合成并缓存后播放，播放中的句子显示跟读高亮，合成失败时显示句子级错误并可重试。连续播放、进度续听和后台预生成留给后续 ticket。
+只给自己用的本地 EPUB 听书器。当前版本（ticket 02 + 03 + 04）可以完成真实样书的连续听读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持；在阅读页点任意句子会用本机的 Kokoro v1.1-zh 合成并缓存，从该句开始连续播放整章，跟读高亮按服务端返回的时间线随音频移动，章节页有播放/暂停，客户端提前加载下一播放块；句子音频以 AAC 压缩缓存，合成失败时显示句子级错误并可重试。进度续听、自动滚动、上一句/下一句、语速、章末自动下一章和后台预生成留给后续 ticket。
 
 ## 环境
 
@@ -8,6 +8,7 @@
 - 前端构建和浏览器测试需要 Node 22 与 pnpm（运行服务本身不需要 Node）
 - Playwright Chromium（首次运行 E2E 前执行 `pnpm exec playwright install chromium`）
 - 本地 Kokoro 模型 `kokoro-multi-lang-v1_1`（约 601 MB，不入库；见下面“本地朗读模型”）
+- `ffmpeg`（用于把句子音频压缩成 AAC，并把分段拼成播放块；需要能在 `PATH` 中找到，或用 `SONBOOK_FFMPEG` 指定）
 
 ## 安装依赖
 
@@ -63,6 +64,7 @@ SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
 | `SONBOOK_PYTHON` | `.venv/bin/python` | 启动脚本使用的 Python |
 | `SONBOOK_TTS_MODEL_DIR` | `<数据目录>/models/kokoro-multi-lang-v1_1` | 本地 Kokoro 模型目录 |
 | `SONBOOK_TTS_PROVIDER` | `kokoro` | 朗读 provider；生产用 `kokoro`，自动测试用 `stub` |
+| `SONBOOK_FFMPEG` | `ffmpeg` | 用于音频压缩和播放块拼接的 ffmpeg 可执行文件 |
 
 ## 测试
 
@@ -86,7 +88,7 @@ pnpm test:e2e
 SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
 ```
 
-打开 <http://localhost:8000>，上传样书《疗愈的饮食与断食》，打开一章后点任意句子；句子应被高亮并播放本机合成的音频，再次点击同一句应直接复用缓存。
+打开 <http://localhost:8000>，上传样书《疗愈的饮食与断食》，打开一章后点章节页的“播放”或任意句子；第一句应在几秒内出声，跟读高亮随音频自动移动到下一句，整章不需要逐句点击，再次播放已合成的句子应直接复用缓存。
 
 ## 当前内容模型
 
@@ -98,7 +100,9 @@ SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
 - 插图按内容哈希命名并去重；`alt` 取自 EPUB。正文中的行内插图会把所在文字块在插图位置分成前后两段，以保持阅读顺序。
 - 脚注链接只保留链接里的文字（如 `[1]`）和脚注段落文字；阅读页把它们渲染成普通文字，不生成可跳转的链接。
 - 书导入后不可变；重复上传按源文件 SHA-256 去重；损坏或不支持的文件返回明确错误，已导入的书不受影响。
-- 句子音频按缓存键（引擎、模型、音色、合成参数和规整后的文本）落在 `data/audio/<哈希前两位>/<哈希>.wav`，缓存记录在 SQLite 的 `segments` 表；同一句再次播放不会重新合成，合成失败会记录状态并在下次请求时重试。
+- 句子音频按缓存键（引擎、模型、音色、合成参数、AAC 编码参数和规整后的文本）落在 `data/audio/<哈希前两位>/<哈希>.m4a`，缓存记录在 SQLite 的 `segments` 表；音频是 24 kHz 单声道 AAC（约 48 kbps）而不是 PCM WAV，旧版本留下的 WAV 缓存不会命中新缓存键，会按需重新生成。
+- 播放块按需由若干已缓存分段拼成，块文件按内容哈希落在 `data/blocks/<哈希前两位>/<哈希>.m4a`（可安全清理，下次请求会重建），块内时间线由拼接时的分段时长直接累加得出；单段的第一个小块直接返回该段缓存文件，不重复拼接。
+- 每个播放请求的第一块刻意做小：只返回目标句（章节首句过长时在第一个逗号处切成两个仍属于同一句的小段，第一块只给前半段）；客户端随后用 `maxMs` 请求连续的后续块。
 - 生产路径只调用本机 Kokoro；仓库里没有任何云端 TTS 调用。
 - ticket 01 导入的旧书没有按目录重新分组；它们仍按当时的 spine 文档显示章节。重新导入同一文件会按哈希去重，不会自动迁移；需要新分组时请删除对应数据后重新上传。
 
@@ -119,9 +123,10 @@ src/sonbook/
   epub.py               # EPUB 校验与解析、NCX 目录分组、段落与插图提取
   sentences.py          # 句子边界规则
   models.py             # 句子/段落/章节与段落块/插图块模型
+  playback.py           # 长句切分、播放块时间线、下一游标与块拼装
   tts.py                # provider 接口、文本规整、分段缓存与 TtsService
   tts_providers.py      # 本地 Kokoro provider 和确定性的测试 stub
-  audio.py              # 把采样写成 WAV
+  audio.py              # WAV 采样、AAC 压缩与播放块拼接
 tests/                  # 后端测试（真实服务进程）和 EPUB fixtures
 web/                    # React + TypeScript + Vite 前端
 e2e/                    # Playwright 浏览器测试
@@ -138,7 +143,8 @@ playwright.config.ts
 - `GET /api/books/{id}/images/{name}`
 - `GET /api/books/{id}/chapters`
 - `GET /api/books/{id}/chapters/{ordinal}`
-- `GET /api/books/{id}/chapters/{ordinal}/playback?from={sentenceOrdinal}`：按需合成（或复用缓存）该句，返回 `audioUrl`、单句 `timeline`、`next`、`chapterEnd` 和 `nextChapterOrdinal`；ticket 04 会在同一个接口上增加播放块和时间线
-- `GET /api/audio/{cacheKey}`：返回缓存的分段音频，带长期缓存头
+- `GET /api/books/{id}/chapters/{ordinal}/playback?from={sentenceOrdinal}&maxMs={n}&offsetMs={n}`：按需合成（或复用缓存）播放块并返回 `audioUrl`、块内 `timeline`（`sentenceOrdinal`、块内 `startMs`/`endMs`）、`next`（`sentenceOrdinal` + 句内 `offsetMs`）、`chapterEnd` 和 `nextChapterOrdinal`。省略 `maxMs` 时只返回第一小块（目标句，或章节首句在逗号处切开后的第一段）；传 `maxMs` 时从该位置起按句打包连续分段，直到下一句会超过 `maxMs` 为止（至少包含目标句）。`offsetMs` 用于从同一句的句内位置继续（例如长句切开后的后半段），默认 0。
+- `GET /api/audio/{cacheKey}`：返回缓存的分段 AAC 音频（`audio/mp4`），带长期缓存头
+- `GET /api/blocks/{blockKey}`：返回按需拼好的播放块 AAC 音频（`audio/mp4`），带长期缓存头
 
 导入在后台线程完成，`GET /api/books/{id}` 的 `status` 从 `importing` 变为 `ready`，失败时变为 `failed` 并带 `error`。`GET /api/books/{id}/chapters` 是按目录排列的章节列表（即目录）；章节接口返回段落、句子和按顺序混排段落/插图的 `blocks`，供后续 ticket 的跟读高亮、点句播放和续听使用。

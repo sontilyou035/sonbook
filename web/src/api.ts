@@ -68,11 +68,18 @@ export async function getPlayback(
   bookId: string,
   chapterOrdinal: number,
   sentenceOrdinal: number,
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal; maxMs?: number; offsetMs?: number } = {},
 ): Promise<Playback> {
+  const query = new URLSearchParams({ from: String(sentenceOrdinal) })
+  if (options.maxMs !== undefined) {
+    query.set('maxMs', String(options.maxMs))
+  }
+  if (options.offsetMs) {
+    query.set('offsetMs', String(options.offsetMs))
+  }
   return getJson<Playback>(
-    `/api/books/${encodeURIComponent(bookId)}/chapters/${chapterOrdinal}/playback?from=${sentenceOrdinal}`,
-    { cache: 'no-store', signal },
+    `/api/books/${encodeURIComponent(bookId)}/chapters/${chapterOrdinal}/playback?${query.toString()}`,
+    { cache: 'no-store', signal: options.signal },
   )
 }
 
