@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+PYTHON="${SONBOOK_PYTHON:-$PWD/.venv/bin/python}"
+if [ ! -x "$PYTHON" ]; then
+  echo "找不到 Python 虚拟环境：$PYTHON" >&2
+  echo "请先运行：python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt" >&2
+  exit 1
+fi
+
+if [ ! -f "$PWD/web/dist/index.html" ]; then
+  echo "前端还没有构建。" >&2
+  echo "请先运行：pnpm install && pnpm --dir web build" >&2
+  exit 1
+fi
+
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+export SONBOOK_DATA_DIR="${SONBOOK_DATA_DIR:-$PWD/data}"
+exec "$PYTHON" -m sonbook

@@ -1,0 +1,216 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  type ChangeEvent,
+} from 'react'
+import { Link } from 'react-router-dom'
+
+import { describeError, listBooks, uploadBook } from '../api'
+import type { Book } from '../types'
+
+function statusLabel(book: Book): string {
+  if (book.status === 'ready') {
+    return '可读'
+  }
+  if (book.status === 'failed') {
+    return '导入失败'
+  }
+  return '准备中…'
+}
+
+function BookCover({ book }: { book: Book }) {
+  if (book.coverUrl) {
+    return (
+      <img
+        className="book-cover"
+        src={book.coverUrl}
+        alt={`《${book.title}》的封面`}
+      />
+    )
+  }
+  return (
+    <div
+      className="book-cover book-cover-empty"
+      role="img"
+      aria-label={`《${book.title}》暂无封面`}
+    >
+      暂无封面
+    </div>
+  )
+}
+
+export function LibraryPage() {
+  const inputId = useId()
+  const [books, setBooks] = useState<Book[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const refreshBooks = useCallback(async (silent = false) => {
+    try {
+      setBooks(await listBooks())
+      setLoadError(null)
+    } catch (error) {
+      if (!silent) {
+        setLoadError(describeError(error))
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshBooks()
+  }, [refreshBooks])
+
+  const hasImporting = books?.some((book) => book.status === 'importing') ?? false
+
+  useEffect(() => {
+    if (!hasImporting) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      void refreshBooks(true)
+    }, 400)
+    return () => window.clearInterval(timer)
+  }, [hasImporting, refreshBooks])
+
+  async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) {
+      return
+    }
+    setUploadError(null)
+    setNotice(null)
+    setUploading(file.name)
+    try {
+      const result = await uploadBook(file)
+      if (result.duplicate) {
+        setNotice(`《${result.book.title}》已经在书库中了。`)
+      }
+      await refreshBooks(true)
+    } catch (error) {
+      setUploadError(describeError(error))
+      await refreshBooks(true)
+    } finally {
+      setUploading(null)
+    }
+  }
+
+  return (
+    <main className="library-page">
+      <header className="library-header">
+        <div>
+          <p className="eyebrow">本地听书</p>
+          <h1>Sonbook</h1>
+          <p className="tagline">只属于你的 EPUB 听书器，书里的文字留在这台 Mac 上。</p>
+        </div>
+        <div className="upload-area">
+          <input
+            id={inputId}
+            className="visually-hidden"
+            type="file"
+            accept=".epub,application/epub+zip"
+            onChange={handleUpload}
+            disabled={uploading !== null}
+          />
+          <label
+            htmlFor={inputId}
+            className={`upload-button${uploading ? ' is-busy' : ''}`}
+            aria-disabled={uploading ? 'true' : undefined}
+          >
+            {uploading ? '正在上传…' : '上传 EPUB'}
+          </label>
+          {uploading ? (
+            <p className="uploading-status" role="status">
+              正在导入 {uploading}…
+            </p>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="messages">
+        {uploadError ? (
+          <p className="alert" role="alert">
+            {uploadError}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        ) : null}
+        {loadError ? (
+          <p className="alert" role="alert">
+            {loadError}
+          </p>
+        ) : null}
+      </div>
+
+      <section aria-labelledby="library-title">
+        <h2 id="library-title" className="section-title">
+          我的书库
+        </h2>
+        {books === null ? (
+          loadError === null ? (
+            <p className="empty-library" role="status">
+              正在打开书库…
+            </p>
+          ) : null
+        ) : books.length === 0 ? (
+          <p className="empty-library">
+            书库还空着，先上传一本 EPUB 开始阅读。
+          </p>
+        ) : (
+          <ul className="book-grid">
+            {books.map((book) => (
+              <li key={book.id}>
+                {book.status === 'ready' ? (
+                  <Link
+                    to={`/books/${book.id}`}
+                    className="book-card book-card-link"
+                    aria-label={`打开《${book.title}》`}
+                  >
+                    <BookCardContent book={book} />
+                  </Link>
+                ) : (
+                  <div className="book-card book-card-static">
+                    <BookCardContent book={book} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </main>
+  )
+}
+
+function BookCardContent({ book }: { book: Book }) {
+  return (
+    <>
+      <div className="book-cover-frame">
+        <BookCover book={book} />
+      </div>
+      <div className="book-info">
+        <h3 className="book-title">{book.title}</h3>
+        {book.author ? <p className="book-author">{book.author}</p> : null}
+        <div className="book-meta-row">
+          <span className={`book-status book-status-${book.status}`}>
+            {statusLabel(book)}
+          </span>
+          {book.status === 'ready' && book.chapterCount > 0 ? (
+            <span className="book-chapters">共 {book.chapterCount} 章</span>
+          ) : null}
+        </div>
+        {book.status === 'failed' && book.error ? (
+          <p className="book-error">{book.error}</p>
+        ) : null}
+      </div>
+    </>
+  )
+}

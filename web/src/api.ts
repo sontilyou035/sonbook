@@ -1,0 +1,75 @@
+import type { Book, Chapter } from './types'
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+export function describeError(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message
+  }
+  return '发生了未知错误'
+}
+
+async function fail(response: Response): Promise<never> {
+  let detail = `请求失败（${response.status}）`
+  try {
+    const body: unknown = await response.json()
+    if (
+      body !== null &&
+      typeof body === 'object' &&
+      'detail' in body &&
+      typeof body.detail === 'string'
+    ) {
+      detail = body.detail
+    }
+  } catch {
+    // The response did not contain a JSON error body.
+  }
+  throw new ApiError(detail, response.status)
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { headers: { Accept: 'application/json' } })
+  if (!response.ok) {
+    return fail(response)
+  }
+  return (await response.json()) as T
+}
+
+export async function listBooks(): Promise<Book[]> {
+  const data = await getJson<{ books: Book[] }>('/api/books')
+  return data.books
+}
+
+export async function getBook(bookId: string): Promise<Book> {
+  return getJson<Book>(`/api/books/${encodeURIComponent(bookId)}`)
+}
+
+export async function getChapter(
+  bookId: string,
+  ordinal: number,
+): Promise<Chapter> {
+  return getJson<Chapter>(
+    `/api/books/${encodeURIComponent(bookId)}/chapters/${ordinal}`,
+  )
+}
+
+export async function uploadBook(
+  file: File,
+): Promise<{ book: Book; duplicate: boolean }> {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await fetch('/api/books', { method: 'POST', body: form })
+  if (!response.ok) {
+    return fail(response)
+  }
+  const book = (await response.json()) as Book
+  return { book, duplicate: response.status === 200 }
+}
