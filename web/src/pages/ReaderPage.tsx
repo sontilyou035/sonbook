@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import { describeError, getBook, getChapter, listChapters } from '../api'
+import { useAutoFollow } from '../autoFollow'
 import { useChapterPlayback } from '../playback'
 import {
   applyFontSize,
@@ -168,6 +169,10 @@ export function ReaderPage() {
       setContinueChapter(null)
     },
   })
+  const autoFollow = useAutoFollow(
+    player.activeSentenceId,
+    `${bookId ?? ''}:${ordinal}`,
+  )
 
   useEffect(() => {
     applyTheme(theme)
@@ -423,6 +428,15 @@ export function ReaderPage() {
         onError={player.handleAudioError}
         onPlaying={player.handlePlaying}
       />
+      {autoFollow.paused && player.activeSentenceId ? (
+        <button
+          type="button"
+          className="auto-follow-return"
+          onClick={autoFollow.resume}
+        >
+          回到朗读处
+        </button>
+      ) : null}
     </main>
   )
 }

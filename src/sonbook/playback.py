@@ -120,9 +120,7 @@ def _ensure_block_file(data_dir: Path, entries: list[_Entry]) -> str:
     return block_key
 
 
-def _sentence_pieces(
-    tts: TtsService, sentence: dict, *, split_long: bool
-) -> list[tuple[str, SegmentAudio]]:
+def _sentence_piece_texts(sentence: dict, *, split_long: bool) -> list[str]:
     text = sentence.get("text", "")
     if split_long:
         pieces = split_sentence_pieces(text)
@@ -131,6 +129,13 @@ def _sentence_pieces(
         pieces = [stripped] if stripped else []
     if not pieces:
         raise SynthesisError("朗读失败：这一句没有可朗读的文字")
+    return pieces
+
+
+def _sentence_pieces(
+    tts: TtsService, sentence: dict, *, split_long: bool
+) -> list[tuple[str, SegmentAudio]]:
+    pieces = _sentence_piece_texts(sentence, split_long=split_long)
     return [(piece, tts.synthesize_sentence(piece)) for piece in pieces]
 
 
@@ -162,24 +167,34 @@ def _entries_from_offset(
     return entries
 
 
-def _entry_for_offset(
+def _first_entry_for_offset(
+    tts: TtsService,
     sentence_ordinal: int,
-    pieces: list[tuple[str, SegmentAudio]],
+    piece_texts: list[str],
     offset_ms: int,
-) -> _Entry:
-    """The single slice that begins at ``offset_ms`` (first-block mode)."""
+) -> tuple[_Entry, bool]:
+    """Synthesize only up to the first slice needed for a first block.
 
+    Returns the slice and whether more pieces of the sentence remain after it.
+    For the normal first block (``offset_ms == 0``) only the leading piece is
+    synthesized; the remainder is left for the follow-up block.
+    """
+
+    if offset_ms < 0:
+        raise PlaybackOffsetError("请求的句内位置超出了这一句")
     cursor_ms = 0
-    for _text, segment in pieces:
+    for index, text in enumerate(piece_texts):
+        segment = tts.synthesize_sentence(text)
         piece_end = cursor_ms + segment.duration_ms
         if offset_ms < piece_end:
             start_in_piece = max(0, offset_ms - cursor_ms)
-            return _Entry(
+            entry = _Entry(
                 sentence_ordinal=sentence_ordinal,
                 segment=segment,
                 start_ms=start_in_piece,
                 duration_ms=segment.duration_ms - start_in_piece,
             )
+            return entry, index + 1 < len(piece_texts)
         cursor_ms = piece_end
     raise PlaybackOffsetError("请求的句内位置超出了这一句")
 
@@ -224,27 +239,30 @@ def build_playback_block(
     target = sentences[target_index]
     # Only the chapter's first sentence may be split, and only to make the
     # first block quick: the two pieces still belong to that same sentence.
-    target_pieces = _sentence_pieces(
-        tts, target, split_long=target_index == 0
-    )
-    target_duration = _sentence_duration(target_pieces)
-    if offset_ms < 0 or offset_ms >= target_duration:
-        raise PlaybackOffsetError("请求的句内位置超出了这一句")
+    split_target = target_index == 0
 
     if max_ms is None:
-        first = _entry_for_offset(target["ordinal"], target_pieces, offset_ms)
+        piece_texts = _sentence_piece_texts(target, split_long=split_target)
+        first, more_pieces = _first_entry_for_offset(
+            tts, target["ordinal"], piece_texts, offset_ms
+        )
         entries = [first]
-        slice_end = offset_ms + first.length_ms
-        if slice_end < target_duration:
+        if more_pieces:
             next_cursor = {
                 "sentenceOrdinal": target["ordinal"],
-                "offsetMs": slice_end,
+                "offsetMs": offset_ms + first.length_ms,
             }
             chapter_end = False
         else:
             next_cursor = _next_after(sentences, target_index)
             chapter_end = next_cursor is None
     else:
+        target_pieces = _sentence_pieces(
+            tts, target, split_long=split_target
+        )
+        target_duration = _sentence_duration(target_pieces)
+        if offset_ms < 0 or offset_ms >= target_duration:
+            raise PlaybackOffsetError("请求的句内位置超出了这一句")
         entries = _entries_from_offset(target["ordinal"], target_pieces, offset_ms)
         total_ms = sum(entry.length_ms for entry in entries)
         last_index = target_index

@@ -589,6 +589,32 @@ select {
   font-size: 0.88rem;
 }
 
+.auto-follow-return {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  z-index: 10;
+  padding: 10px 22px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: var(--shadow);
+  color: #fffaf2;
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 700;
+  transform: translateX(-50%);
+}
+
+.auto-follow-return:hover {
+  background: var(--accent-strong);
+}
+
+.auto-follow-return:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 @media (max-width: 760px) {
   .library-page {
     width: min(1180px, calc(100% - 32px));

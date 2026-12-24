@@ -245,6 +245,7 @@ def main() -> None:
             },
         ],
     )
+    build_auto_scroll_epub()
     build_epub(
         FIXTURE_DIR / "malformed-chapter.epub",
         title="损坏的章节",
@@ -312,6 +313,30 @@ def main() -> None:
     )
     (FIXTURE_DIR / "damaged.epub").write_bytes(b"this is definitely not an epub archive")
     (FIXTURE_DIR / "notes.txt").write_text("这个文件不是 EPUB。\n", encoding="utf-8")
+
+
+def build_auto_scroll_epub() -> None:
+    long_sentence = "这段文字很长很长" * 120 + "。"
+    build_epub(
+        FIXTURE_DIR / "auto-scroll.epub",
+        title="自动滚动之书",
+        author="滚动作者",
+        uid="sonbook-auto-scroll",
+        chapters=[
+            {
+                "title": "滚动一章",
+                "paragraphs": [
+                    long_sentence,
+                    "第二句。",
+                    long_sentence,
+                    "第四句。",
+                    long_sentence,
+                    "第六句。",
+                    "结尾段落。",
+                ],
+            }
+        ],
+    )
 
 
 if __name__ == "__main__":
