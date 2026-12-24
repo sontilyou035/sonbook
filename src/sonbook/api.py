@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mimetypes
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -15,6 +17,7 @@ from .importer import ImportWorker
 from .store import Store
 
 router = APIRouter(prefix="/api")
+_IMAGE_NAME = re.compile(r"^[0-9a-f]{64}\.[a-z0-9]+$")
 
 
 def _store(request: Request) -> Store:
@@ -39,6 +42,35 @@ def _get_book_or_404(store: Store, book_id: str) -> dict:
     if book is None:
         raise HTTPException(status_code=404, detail="找不到这本书")
     return book
+
+
+def _chapter_blocks(content: dict, book_id: str) -> list[dict]:
+    paragraphs = content.get("paragraphs", [])
+    stored_blocks = content.get("blocks")
+    if not stored_blocks:
+        stored_blocks = [
+            {"type": "paragraph", "paragraphOrdinal": paragraph["ordinal"]}
+            for paragraph in paragraphs
+        ]
+    blocks: list[dict] = []
+    for block in stored_blocks:
+        if block.get("type") == "image":
+            asset = block.get("asset")
+            if not asset:
+                continue
+            blocks.append(
+                {
+                    "type": "image",
+                    "src": f"/api/books/{book_id}/images/{asset}",
+                    "alt": block.get("alt", ""),
+                    "mediaType": block.get("mediaType", "application/octet-stream"),
+                }
+            )
+        elif block.get("type") == "paragraph":
+            blocks.append(
+                {"type": "paragraph", "paragraphOrdinal": block.get("paragraphOrdinal")}
+            )
+    return blocks
 
 
 @router.get("/health")
@@ -132,6 +164,19 @@ def get_cover(request: Request, book_id: str) -> FileResponse:
     )
 
 
+@router.get("/books/{book_id}/images/{name}")
+def get_image(request: Request, book_id: str, name: str) -> FileResponse:
+    store = _store(request)
+    _get_book_or_404(store, book_id)
+    if not _IMAGE_NAME.fullmatch(name):
+        raise HTTPException(status_code=404, detail="找不到这张插图")
+    image_path = request.app.state.data_dir / "books" / book_id / "images" / name
+    if not image_path.is_file():
+        raise HTTPException(status_code=404, detail="插图文件不存在")
+    media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return FileResponse(image_path, media_type=media_type)
+
+
 @router.get("/books/{book_id}/chapters")
 def list_chapters(request: Request, book_id: str) -> dict:
     store = _store(request)
@@ -170,4 +215,5 @@ def get_chapter(request: Request, book_id: str, ordinal: int) -> dict:
         "ordinal": chapter["ordinal"],
         "title": content.get("title", chapter["title"]),
         "paragraphs": content.get("paragraphs", []),
+        "blocks": _chapter_blocks(content, book_id),
     }

@@ -1,0 +1,133 @@
+import path from 'node:path'
+
+import type { Page } from '@playwright/test'
+
+import { expect, test } from './app-fixture'
+
+const fixture = (name: string) =>
+  path.resolve(process.cwd(), 'tests', 'fixtures', name)
+
+const uploadInput = 'input[type="file"]'
+
+async function uploadAndOpen(
+  page: Page,
+  app: { url: string },
+  fixtureName: string,
+  bookTitle: string,
+) {
+  await page.goto(app.url)
+  await page.locator(uploadInput).setInputFiles(fixture(fixtureName))
+  await page.getByRole('link', { name: `打开《${bookTitle}》` }).click()
+}
+
+test('阅读页目录可以选择章节，上一章/下一章遵守首末章边界', async ({
+  app,
+  page,
+}) => {
+  await uploadAndOpen(page, app, 'toc-grouped.epub', '目录分组之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: '上一章' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '下一章' })).toBeVisible()
+
+  await page.getByRole('button', { name: '目录' }).click()
+  const toc = page.getByRole('navigation', { name: '目录' })
+  await expect(toc.getByRole('link', { name: '第二章 收尾' })).toBeVisible()
+  await toc.getByRole('link', { name: '第二章 收尾' }).click()
+
+  await expect(page).toHaveURL(/\/books\/[0-9a-f]+\/chapters\/1$/)
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第二章 收尾' }),
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: '下一章' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: '上一章' }).click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+})
+
+test('正文插图显示，脚注文字保留且脚注链接不跳转', async ({ app, page }) => {
+  await uploadAndOpen(page, app, 'illustrated.epub', '图文之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '图文一章' }),
+  ).toBeVisible()
+
+  for (const alt of ['示意图一', '示意图二']) {
+    const image = page.getByRole('img', { name: alt })
+    await expect(image).toBeVisible()
+    await expect
+      .poll(async () =>
+        image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(0)
+  }
+
+  const footnoteMarker = page
+    .locator('.sentence')
+    .filter({ hasText: '带脚注的句子' })
+  await expect(footnoteMarker).toContainText('[1]')
+  await expect(
+    page.locator('.sentence').filter({ hasText: '这是脚注的说明文字。' }),
+  ).toBeVisible()
+  await expect(page.locator('.chapter-body a')).toHaveCount(0)
+
+  const beforeClick = page.url()
+  await footnoteMarker.click()
+  await expect(page).toHaveURL(beforeClick)
+  await expect(
+    page.locator('.sentence').filter({ hasText: '这是脚注的说明文字。' }),
+  ).toBeVisible()
+})
+
+test('字号和明暗主题可调，刷新后仍保持', async ({ app, page }) => {
+  await uploadAndOpen(page, app, 'toc-grouped.epub', '目录分组之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+
+  const body = page.locator('.chapter-body')
+  const fontSizeSelect = page.getByLabel('字号')
+  const themeSelect = page.getByLabel('主题')
+  await expect(fontSizeSelect).toHaveValue('medium')
+  await expect(themeSelect).toHaveValue('light')
+  const initialSize = await body.evaluate(
+    (element) => getComputedStyle(element).fontSize,
+  )
+  const initialBackground = await page.evaluate(
+    () => getComputedStyle(document.body).backgroundColor,
+  )
+
+  await fontSizeSelect.selectOption('large')
+  await expect
+    .poll(async () =>
+      body.evaluate((element) => getComputedStyle(element).fontSize),
+    )
+    .not.toBe(initialSize)
+  await themeSelect.selectOption('dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect
+    .poll(() =>
+      page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+    )
+    .not.toBe(initialBackground)
+  const largeSize = await body.evaluate(
+    (element) => getComputedStyle(element).fontSize,
+  )
+
+  await page.reload()
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+  await expect(page.getByLabel('字号')).toHaveValue('large')
+  await expect(page.getByLabel('主题')).toHaveValue('dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect
+    .poll(async () =>
+      page
+        .locator('.chapter-body')
+        .evaluate((element) => getComputedStyle(element).fontSize),
+    )
+    .toBe(largeSize)
+})

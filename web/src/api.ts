@@ -1,4 +1,4 @@
-import type { Book, Chapter } from './types'
+import type { Book, Chapter, ChapterSummary } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -59,6 +59,13 @@ export async function getChapter(
   return getJson<Chapter>(
     `/api/books/${encodeURIComponent(bookId)}/chapters/${ordinal}`,
   )
+}
+
+export async function listChapters(bookId: string): Promise<ChapterSummary[]> {
+  const data = await getJson<{ chapters: ChapterSummary[] }>(
+    `/api/books/${encodeURIComponent(bookId)}/chapters`,
+  )
+  return data.chapters
 }
 
 export async function uploadBook(
