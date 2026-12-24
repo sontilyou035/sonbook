@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS segments (
     error TEXT,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS progress (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    chapter_ordinal INTEGER NOT NULL,
+    sentence_ordinal INTEGER NOT NULL,
+    offset_ms INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -174,6 +182,48 @@ class Store:
     def delete_book(self, book_id: str) -> None:
         with self._connection() as connection:
             connection.execute("DELETE FROM books WHERE id = ?", (book_id,))
+
+    def get_progress(self, book_id: str) -> dict | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM progress WHERE book_id = ?", (book_id,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_progress(
+        self,
+        book_id: str,
+        chapter_ordinal: int,
+        sentence_ordinal: int,
+        offset_ms: int,
+    ) -> dict:
+        updated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO progress (
+                    book_id, chapter_ordinal, sentence_ordinal, offset_ms, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(book_id) DO UPDATE SET
+                    chapter_ordinal = excluded.chapter_ordinal,
+                    sentence_ordinal = excluded.sentence_ordinal,
+                    offset_ms = excluded.offset_ms,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    book_id,
+                    chapter_ordinal,
+                    sentence_ordinal,
+                    offset_ms,
+                    updated_at,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM progress WHERE book_id = ?", (book_id,)
+            ).fetchone()
+        if row is None:
+            raise LookupError(f"progress for book {book_id} disappeared after save")
+        return dict(row)
 
     def list_chapters(self, book_id: str) -> list[dict]:
         with self._connection() as connection:

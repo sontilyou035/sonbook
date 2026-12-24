@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
-import { describeError, getPlayback } from './api'
+import { describeError, getPlayback, saveProgress } from './api'
 import type { Chapter, Playback, PlaybackCursor, Sentence } from './types'
 
 const PREFETCH_MAX_MS = 60000
@@ -26,6 +26,7 @@ type PlaybackContext = {
 export type ChapterPlayback = {
   audioRef: RefObject<HTMLAudioElement | null>
   activeSentenceId: string | null
+  position: PlaybackCursor | null
   pending: boolean
   isPlaying: boolean
   errors: Record<string, string>
@@ -47,13 +48,61 @@ function revoke(url: string | null) {
   }
 }
 
+function positionAtTime(
+  playback: Playback,
+  startOffsetMs: number,
+  timeMs: number,
+): PlaybackCursor | null {
+  const timeline = playback.timeline
+  if (timeline.length === 0) {
+    return null
+  }
+  let index = 0
+  for (let position = 0; position < timeline.length; position += 1) {
+    if (timeMs >= timeline[position].startMs) {
+      index = position
+    } else {
+      break
+    }
+  }
+
+  let base = startOffsetMs
+  let previousOrdinal: number | null = null
+  let previousEndBase = startOffsetMs
+  for (let position = 0; position <= index; position += 1) {
+    const entry = timeline[position]
+    if (position === 0) {
+      base = startOffsetMs
+    } else if (entry.sentenceOrdinal === previousOrdinal) {
+      base = previousEndBase
+    } else {
+      base = 0
+    }
+    previousOrdinal = entry.sentenceOrdinal
+    previousEndBase = base + (entry.endMs - entry.startMs)
+  }
+
+  const entry = timeline[index]
+  const length = Math.max(1, entry.endMs - entry.startMs)
+  const within = Math.min(
+    Math.max(0, timeMs - entry.startMs),
+    Math.max(0, length - 1),
+  )
+  return {
+    sentenceOrdinal: entry.sentenceOrdinal,
+    offsetMs: base + within,
+  }
+}
+
 export function useChapterPlayback(
   bookId: string | undefined,
   chapterOrdinal: number,
   chapter: Chapter | null,
+  resumeAt: PlaybackCursor | null = null,
 ): ChapterPlayback {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [activeSentenceId, setActiveSentenceId] = useState<string | null>(null)
+  const [position, setPosition] = useState<PlaybackCursor | null>(null)
   const [pending, setPending] = useState(false)
   const [isPlaying, setIsPlaying] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -80,9 +129,21 @@ export function useChapterPlayback(
   const sessionRef = useRef(0)
   const activeOrdinalRef = useRef<number | null>(null)
   const positionOrdinalRef = useRef(0)
+  const positionOffsetRef = useRef(0)
+  const publishedPositionRef = useRef<PlaybackCursor | null>(null)
+  const lastPublishedAtRef = useRef(0)
+  const lastSavedAtRef = useRef(0)
+  const pendingSaveRef = useRef<{
+    bookId: string
+    chapterOrdinal: number
+    cursor: PlaybackCursor
+  } | null>(null)
+  const savingRef = useRef(false)
+  const resumeKeyRef = useRef<string | null>(null)
   const pendingRef = useRef(false)
   const playingRef = useRef(false)
   const currentBlockRef = useRef<Playback | null>(null)
+  const currentBlockStartOffsetRef = useRef(0)
   const currentBlobUrlRef = useRef<string | null>(null)
   const requestControllerRef = useRef<AbortController | null>(null)
   const prefetchRef = useRef<PrefetchEntry | null>(null)
@@ -154,6 +215,88 @@ export function useChapterPlayback(
     audio.load()
   }
 
+  function enqueueProgressSave(
+    targetBookId: string,
+    targetChapterOrdinal: number,
+    cursor: PlaybackCursor,
+  ) {
+    pendingSaveRef.current = {
+      bookId: targetBookId,
+      chapterOrdinal: targetChapterOrdinal,
+      cursor,
+    }
+    if (savingRef.current) {
+      return
+    }
+    savingRef.current = true
+    void (async () => {
+      while (pendingSaveRef.current) {
+        const next = pendingSaveRef.current
+        pendingSaveRef.current = null
+        try {
+          await saveProgress(next.bookId, {
+            chapterOrdinal: next.chapterOrdinal,
+            sentenceOrdinal: next.cursor.sentenceOrdinal,
+            offsetMs: next.cursor.offsetMs,
+          })
+        } catch {
+          // Losing a position update must never interrupt playback.
+        }
+      }
+      savingRef.current = false
+    })()
+  }
+
+  function publishPosition(cursor: PlaybackCursor, force: boolean) {
+    positionOrdinalRef.current = cursor.sentenceOrdinal
+    positionOffsetRef.current = cursor.offsetMs
+    const published = publishedPositionRef.current
+    const now = Date.now()
+    const shouldPublish =
+      force ||
+      published === null ||
+      published.sentenceOrdinal !== cursor.sentenceOrdinal ||
+      now - lastPublishedAtRef.current >= 1000
+    if (!shouldPublish) {
+      return now
+    }
+    publishedPositionRef.current = cursor
+    lastPublishedAtRef.current = now
+    setPosition((previous) =>
+      previous !== null &&
+      previous.sentenceOrdinal === cursor.sentenceOrdinal &&
+      previous.offsetMs === cursor.offsetMs
+        ? previous
+        : cursor,
+    )
+    return now
+  }
+
+  function reportProgress(force = false) {
+    const audio = audioRef.current
+    const current = currentBlockRef.current
+    if (!audio || !current) {
+      return
+    }
+    const cursor = positionAtTime(
+      current,
+      currentBlockStartOffsetRef.current,
+      Math.round(audio.currentTime * 1000),
+    )
+    if (!cursor) {
+      return
+    }
+    const now = publishPosition(cursor, force)
+    if (!force && now - lastSavedAtRef.current < 1000) {
+      return
+    }
+    lastSavedAtRef.current = now
+    const context = contextRef.current
+    if (context.bookId) {
+      enqueueProgressSave(context.bookId, context.chapterOrdinal, cursor)
+    }
+  }
+
   useEffect(() => {
     sessionRef.current += 1
     requestControllerRef.current?.abort()
@@ -164,13 +307,32 @@ export function useChapterPlayback(
     releaseCurrentBlob()
     activeOrdinalRef.current = null
     positionOrdinalRef.current = 0
+    positionOffsetRef.current = 0
+    currentBlockStartOffsetRef.current = 0
+    publishedPositionRef.current = null
+    lastPublishedAtRef.current = 0
+    lastSavedAtRef.current = 0
+    resumeKeyRef.current = null
     pendingRef.current = false
     playingRef.current = false
     setActiveSentenceId(null)
+    setPosition(null)
     setPending(false)
     setIsPlaying(false)
     setErrors({})
     return () => {
+      const audio = audioRef.current
+      const current = currentBlockRef.current
+      if (bookId && audio && current) {
+        const cursor = positionAtTime(
+          current,
+          currentBlockStartOffsetRef.current,
+          Math.round(audio.currentTime * 1000),
+        )
+        if (cursor) {
+          enqueueProgressSave(bookId, chapterOrdinal, cursor)
+        }
+      }
       sessionRef.current += 1
       requestControllerRef.current?.abort()
       releasePrefetch()
@@ -181,6 +343,76 @@ export function useChapterPlayback(
     // Reset playback whenever the chapter route changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookId, chapterOrdinal])
+
+  useEffect(() => {
+    if (!resumeAt) {
+      return
+    }
+    const key = `${bookId ?? ''}:${chapterOrdinal}:${resumeAt.sentenceOrdinal}:${resumeAt.offsetMs}`
+    if (resumeKeyRef.current === key) {
+      return
+    }
+    if (playingRef.current || pendingRef.current || currentBlockRef.current) {
+      return
+    }
+    resumeKeyRef.current = key
+    positionOrdinalRef.current = resumeAt.sentenceOrdinal
+    positionOffsetRef.current = resumeAt.offsetMs
+    const cursor = {
+      sentenceOrdinal: resumeAt.sentenceOrdinal,
+      offsetMs: resumeAt.offsetMs,
+    }
+    publishedPositionRef.current = cursor
+    setPosition(cursor)
+  }, [
+    bookId,
+    chapterOrdinal,
+    resumeAt?.sentenceOrdinal,
+    resumeAt?.offsetMs,
+  ])
+
+  useEffect(() => {
+    function saveBeforePageLeaves() {
+      const audio = audioRef.current
+      const current = currentBlockRef.current
+      const context = contextRef.current
+      if (!audio || !current || !context.bookId) {
+        return
+      }
+      const cursor = positionAtTime(
+        current,
+        currentBlockStartOffsetRef.current,
+        Math.round(audio.currentTime * 1000),
+      )
+      if (!cursor) {
+        return
+      }
+      void saveProgress(
+        context.bookId,
+        {
+          chapterOrdinal: context.chapterOrdinal,
+          sentenceOrdinal: cursor.sentenceOrdinal,
+          offsetMs: cursor.offsetMs,
+        },
+        { keepalive: true },
+      ).catch(() => {
+        // The page is going away; there is nowhere to report a failed save.
+      })
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        saveBeforePageLeaves()
+      }
+    }
+
+    window.addEventListener('pagehide', saveBeforePageLeaves)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('pagehide', saveBeforePageLeaves)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [])
 
   function beginSession(): number {
     sessionRef.current += 1
@@ -288,6 +520,7 @@ export function useChapterPlayback(
     playback: Playback,
     session: number,
     blobUrl?: string,
+    startOffsetMs = 0,
   ): Promise<void> {
     const audio = audioRef.current
     if (!audio || session !== sessionRef.current) {
@@ -296,6 +529,7 @@ export function useChapterPlayback(
     }
     const previousBlob = currentBlobUrlRef.current
     currentBlockRef.current = playback
+    currentBlockStartOffsetRef.current = startOffsetMs
     currentBlobUrlRef.current = blobUrl ?? null
     for (const entry of playback.timeline) {
       clearSentenceError(sentenceIdFor(entry.sentenceOrdinal))
@@ -317,6 +551,7 @@ export function useChapterPlayback(
       }
       setPendingState(false)
       setPlayingIntent(true)
+      reportProgress(true)
       schedulePrefetch(playback, session)
     } catch (caught) {
       if (session !== sessionRef.current || isAbortError(caught)) {
@@ -335,7 +570,7 @@ export function useChapterPlayback(
     }
   }
 
-  async function startFromOrdinal(ordinal: number) {
+  async function startFromOrdinal(ordinal: number, offsetMs = 0) {
     const context = contextRef.current
     if (!context.bookId) {
       return
@@ -344,6 +579,7 @@ export function useChapterPlayback(
     const targetId = sentenceIdFor(ordinal)
     clearSentenceError(targetId)
     setActiveOrdinal(ordinal)
+    positionOffsetRef.current = offsetMs
     setPendingState(true)
     setPlayingIntent(true)
     const controller = new AbortController()
@@ -353,12 +589,12 @@ export function useChapterPlayback(
         context.bookId,
         context.chapterOrdinal,
         ordinal,
-        { signal: controller.signal },
+        { signal: controller.signal, offsetMs },
       )
       if (session !== sessionRef.current) {
         return
       }
-      await playBlock(playback, session)
+      await playBlock(playback, session, undefined, offsetMs)
     } catch (caught) {
       if (session !== sessionRef.current || isAbortError(caught)) {
         return
@@ -376,6 +612,7 @@ export function useChapterPlayback(
       return
     }
     setActiveOrdinal(cursor.sentenceOrdinal)
+    positionOffsetRef.current = cursor.offsetMs
     setPendingState(true)
     setPlayingIntent(true)
 
@@ -387,7 +624,12 @@ export function useChapterPlayback(
       return
     }
     if (prefetched) {
-      await playBlock(prefetched.playback, session, prefetched.url)
+      await playBlock(
+        prefetched.playback,
+        session,
+        prefetched.url,
+        cursor.offsetMs,
+      )
       return
     }
 
@@ -411,7 +653,7 @@ export function useChapterPlayback(
       if (session !== sessionRef.current) {
         return
       }
-      await playBlock(next, session)
+      await playBlock(next, session, undefined, cursor.offsetMs)
       return
     } catch (caught) {
       if (session !== sessionRef.current || isAbortError(caught)) {
@@ -429,7 +671,7 @@ export function useChapterPlayback(
       if (session !== sessionRef.current) {
         return
       }
-      await playBlock(small, session)
+      await playBlock(small, session, undefined, cursor.offsetMs)
     } catch (caught) {
       if (session !== sessionRef.current || isAbortError(caught)) {
         return
@@ -461,6 +703,7 @@ export function useChapterPlayback(
       return
     }
     if (audio && currentBlockRef.current) {
+      reportProgress(true)
       audio.pause()
     }
     setPendingState(false)
@@ -499,7 +742,10 @@ export function useChapterPlayback(
         })
       return
     }
-    void startFromOrdinal(positionOrdinalRef.current)
+    void startFromOrdinal(
+      positionOrdinalRef.current,
+      positionOffsetRef.current,
+    )
   }
 
   function togglePlay() {
@@ -526,7 +772,9 @@ export function useChapterPlayback(
       }
     }
     if (chosen) {
+      const ordinalChanged = activeOrdinalRef.current !== chosen.sentenceOrdinal
       setActiveOrdinal(chosen.sentenceOrdinal)
+      reportProgress(ordinalChanged)
     }
   }
 
@@ -542,11 +790,15 @@ export function useChapterPlayback(
     }
     const session = sessionRef.current
     if (current.chapterEnd || !current.next) {
+      reportProgress(true)
       setPlayingIntent(false)
       setPendingState(false)
       currentBlockRef.current = null
       setActiveOrdinal(null)
       positionOrdinalRef.current = 0
+      positionOffsetRef.current = 0
+      publishedPositionRef.current = null
+      setPosition(null)
       return
     }
     void advanceToNext(current, session)
@@ -571,6 +823,7 @@ export function useChapterPlayback(
   return {
     audioRef,
     activeSentenceId,
+    position,
     pending,
     isPlaying,
     errors,
