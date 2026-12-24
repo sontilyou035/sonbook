@@ -1,8 +1,11 @@
 export type Theme = 'light' | 'dark'
 export type FontSize = 'small' | 'medium' | 'large'
+export const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
+export type PlaybackRate = (typeof PLAYBACK_RATES)[number]
 
 const THEME_KEY = 'sonbook.reading.theme'
 const FONT_SIZE_KEY = 'sonbook.reading.fontSize'
+const PLAYBACK_RATE_KEY = 'sonbook.reading.playbackRate'
 
 function readStorage(key: string): string | null {
   try {
@@ -46,4 +49,23 @@ export function saveFontSize(size: FontSize): void {
 
 export function applyFontSize(size: FontSize): void {
   document.documentElement.dataset.fontSize = size
+}
+
+function isPlaybackRate(value: number): value is PlaybackRate {
+  return (PLAYBACK_RATES as readonly number[]).includes(value)
+}
+
+export function readPlaybackRate(): PlaybackRate {
+  const stored = readStorage(PLAYBACK_RATE_KEY)
+  if (stored !== null) {
+    const parsed = Number(stored)
+    if (isPlaybackRate(parsed)) {
+      return parsed
+    }
+  }
+  return 1
+}
+
+export function savePlaybackRate(rate: PlaybackRate): void {
+  writeStorage(PLAYBACK_RATE_KEY, String(rate))
 }

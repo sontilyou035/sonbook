@@ -75,6 +75,28 @@ def parse_synthesis_priority(value: str) -> SynthesisPriority:
     return priority
 
 
+class CacheKeyLocks:
+    """Serializes work on the same cache key across TTS service instances.
+
+    Foreground and background synthesis use separate providers so neither can
+    hold the other's scheduling slot, but they share one cache. Without this
+    per-key lock, both could synthesize the same sentence at once and race to
+    write the same audio file.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+
+    def for_key(self, cache_key: str) -> threading.Lock:
+        with self._guard:
+            lock = self._locks.get(cache_key)
+            if lock is None:
+                lock = threading.Lock()
+                self._locks[cache_key] = lock
+            return lock
+
+
 class TtsUnavailableError(RuntimeError):
     """The configured local TTS provider cannot be started."""
 
@@ -157,11 +179,19 @@ class SegmentAudio:
 class TtsService:
     """Synthesizes sentences once, persists the audio, and reuses it."""
 
-    def __init__(self, store, data_dir: Path, provider: TtsProvider) -> None:
+    def __init__(
+        self,
+        store,
+        data_dir: Path,
+        provider: TtsProvider,
+        *,
+        key_locks: CacheKeyLocks | None = None,
+    ) -> None:
         self.store = store
         self.data_dir = Path(data_dir)
         self.provider = provider
         self.identity = provider.identity()
+        self.key_locks = key_locks
         self._condition = threading.Condition()
         self._active = False
         self._waiters: list[tuple[int, int]] = []
@@ -211,16 +241,30 @@ class TtsService:
         if cached is not None:
             return cached
 
-        self._acquire(priority, should_cancel)
+        key_lock = (
+            self.key_locks.for_key(cache_key)
+            if self.key_locks is not None
+            else None
+        )
+        if key_lock is not None:
+            key_lock.acquire()
         try:
             cached = self._ready_segment(cache_key)
             if cached is not None:
                 return cached
-            return self._synthesize_and_store(
-                normalized, cache_key, params_json
-            )
+            self._acquire(priority, should_cancel)
+            try:
+                cached = self._ready_segment(cache_key)
+                if cached is not None:
+                    return cached
+                return self._synthesize_and_store(
+                    normalized, cache_key, params_json
+                )
+            finally:
+                self._release()
         finally:
-            self._release()
+            if key_lock is not None:
+                key_lock.release()
 
     def _acquire(
         self,
@@ -327,7 +371,9 @@ class TtsService:
         relative_path = Path("audio") / cache_key[:2] / f"{cache_key}{extension}"
         target = self.data_dir / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(target.name + ".tmp")
+        temporary = target.with_name(
+            f"{target.name}.{threading.get_ident()}.tmp"
+        )
         temporary.write_bytes(compressed)
         temporary.replace(target)
 

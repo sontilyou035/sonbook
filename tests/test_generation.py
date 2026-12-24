@@ -254,6 +254,13 @@ def _wait_for_stub_text(tts_calls, data_dir, text: str, timeout: float = 5.0):
     raise AssertionError(f"stub never synthesized {text!r}")
 
 
+def _synthesis_started_at(tts_calls, data_dir, text: str) -> float:
+    for event in tts_calls(data_dir):
+        if event["event"] == "synthesize" and event["text"] == text:
+            return float(event["at"])
+    raise AssertionError(f"stub never synthesized {text!r}")
+
+
 def test_user_click_outranks_a_next_block_prefetch(
     server_factory, upload, wait_for_import, tts_calls
 ):
@@ -334,6 +341,37 @@ def test_user_click_outranks_the_background_queue(
         "第一章节外小节",
         "续篇内容。",
     ]
+
+
+def test_user_click_does_not_wait_for_the_background_sentence_in_flight(
+    server_factory, upload, wait_for_import, tts_calls
+):
+    server = server_factory(env={"SONBOOK_STUB_TTS_DELAY_MS": "2000"})
+    with httpx.Client(base_url=server.base_url, timeout=30.0) as client:
+        book = wait_for_import(
+            client, upload(client, "toc-grouped.epub").json()["id"]
+        )
+        _wait_for_stub_text(tts_calls, server.data_dir, "第一章第一段。")
+        background_started = _synthesis_started_at(
+            tts_calls, server.data_dir, "第一章第一段。"
+        )
+
+        started = time.monotonic()
+        user = client.get(
+            f"/api/books/{book['id']}/chapters/1/playback",
+            params={"from": 0, "priority": "user"},
+        )
+        elapsed = time.monotonic() - started
+        assert user.status_code == 200, user.text
+        user_started = _synthesis_started_at(
+            tts_calls, server.data_dir, "第二章内容。"
+        )
+
+    # The background sentence sleeps for 2s after logging its start. The
+    # foreground sentence must start while it is still being synthesized, not
+    # after it finishes, and the whole click must not wait two full delays.
+    assert user_started - background_started < 1.5
+    assert elapsed < 3.5
 
 
 def test_generation_queue_pause_state_and_progress_survive_restart(

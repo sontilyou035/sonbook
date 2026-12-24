@@ -38,6 +38,7 @@ KOKORO_REQUIRED_FILES = (
 KOKORO_VOICE = "zf_001"
 KOKORO_SID = 3
 KOKORO_THREADS = 4
+KOKORO_BACKGROUND_THREADS = 2
 KOKORO_SAMPLE_RATE = 24000
 
 
@@ -76,7 +77,9 @@ class StubTtsProvider:
 
     def _log(self, event: dict[str, Any]) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(event, ensure_ascii=False)
+        line = json.dumps(
+            {"at": round(time.time(), 3), **event}, ensure_ascii=False
+        )
         with self.log_path.open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
             handle.flush()
@@ -254,7 +257,9 @@ def _fail_first_texts() -> tuple[str, ...]:
     return tuple(line.strip() for line in raw.splitlines() if line.strip())
 
 
-def create_tts_provider(data_dir: Path) -> StubTtsProvider | KokoroTtsProvider:
+def create_tts_provider(
+    data_dir: Path, *, num_threads: int | None = None
+) -> StubTtsProvider | KokoroTtsProvider:
     data_dir = Path(data_dir)
     kind = os.environ.get("SONBOOK_TTS_PROVIDER", "kokoro").strip().lower()
     if kind == "stub":
@@ -278,7 +283,10 @@ def create_tts_provider(data_dir: Path) -> StubTtsProvider | KokoroTtsProvider:
                 data_dir / "models" / KOKORO_MODEL_DIR_NAME,
             )
         ).expanduser()
-        return KokoroTtsProvider(model_dir)
+        return KokoroTtsProvider(
+            model_dir,
+            num_threads=KOKORO_THREADS if num_threads is None else num_threads,
+        )
     raise TtsUnavailableError(
         f"未知的 TTS provider：{kind}（支持 kokoro 和测试用 stub）"
     )
