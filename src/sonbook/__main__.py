@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 from pathlib import Path
 
 import uvicorn
 
 from .app import create_app
+from .tts import TtsUnavailableError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,7 +36,11 @@ def main() -> None:
     port = int(os.environ.get("SONBOOK_PORT", "8000"))
     log_level = os.environ.get("SONBOOK_LOG_LEVEL", "info")
 
-    app = create_app(data_dir=data_dir, web_dir=web_dir)
+    try:
+        app = create_app(data_dir=data_dir, web_dir=web_dir)
+    except TtsUnavailableError as exc:
+        print(f"Sonbook 无法启动：{exc}", file=sys.stderr, flush=True)
+        raise SystemExit(1) from exc
 
     if host in {"0.0.0.0", "::"}:
         print(f"Sonbook：本机访问 http://localhost:{port}", flush=True)

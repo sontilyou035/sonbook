@@ -1,12 +1,13 @@
 # Sonbook
 
-只给自己用的本地 EPUB 听书器。当前版本（ticket 02）可以完成真实样书的阅读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持。音频、跟读高亮、进度续听和后台预生成留给后续 ticket。
+只给自己用的本地 EPUB 听书器。当前版本（ticket 02 + 03）可以完成真实样书的阅读：章节按原书目录分组，用目录选择任意章节，上一章/下一章切换，正文插图按位置显示，脚注文字保留且脚注链接不跳转，字号和明暗主题可调并在刷新后保持；在阅读页点任意句子，用本机的 Kokoro v1.1-zh 合成并缓存后播放，播放中的句子显示跟读高亮，合成失败时显示句子级错误并可重试。连续播放、进度续听和后台预生成留给后续 ticket。
 
 ## 环境
 
 - Python 3.13
 - 前端构建和浏览器测试需要 Node 22 与 pnpm（运行服务本身不需要 Node）
 - Playwright Chromium（首次运行 E2E 前执行 `pnpm exec playwright install chromium`）
+- 本地 Kokoro 模型 `kokoro-multi-lang-v1_1`（约 601 MB，不入库；见下面“本地朗读模型”）
 
 ## 安装依赖
 
@@ -31,14 +32,24 @@ pnpm --dir web build
 
 或在 Finder 里双击 `Sonbook.command`。
 
-默认监听 `0.0.0.0:8000`，启动时会打印本机地址和局域网地址：
+默认监听 `0.0.0.0:8000`，启动时会加载并预热本地 Kokoro 模型一次，然后打印本机地址和局域网地址：
 
 - 本机：<http://localhost:8000>
 - 同一局域网：`http://<这台 Mac 的局域网 IP>:8000`
 
 服务没有登录或口令，只应在本机/局域网使用，不要把端口映射到公网。按 `Ctrl+C` 停止服务；不会安装开机自启，也不会在停止后留下后台进程。
 
-数据都在仓库根的 `data/` 里（SQLite、每本书的章节 JSON、封面、插图、原始 EPUB）。备份就是拷贝这个目录。`data/` 已被 git 忽略。删除 `data/` 会清空书库。
+数据都在仓库根的 `data/` 里（SQLite、每本书的章节 JSON、封面、插图、原始 EPUB、模型和音频缓存）。备份就是拷贝这个目录。`data/` 已被 git 忽略。删除 `data/` 会清空书库和已生成的音频。
+
+### 本地朗读模型
+
+朗读使用本机的 Kokoro v1.1-zh 模型（女声 `zf_001`，sid 3，4 线程，开启日期/数字/电话规则 FST）。模型不随仓库分发，默认从数据目录的 `data/models/kokoro-multi-lang-v1_1` 加载，也可以用 `SONBOOK_TTS_MODEL_DIR` 指定任意目录，例如直接指向 bench 下载的模型：
+
+```bash
+SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
+```
+
+模型目录至少需要 `model.onnx`、`voices.bin`、`tokens.txt`、`lexicon-us-en.txt`、`lexicon-zh.txt` 和 `date-zh.fst`、`number-zh.fst`、`phone-zh.fst`。模型缺失或损坏时服务会在启动阶段直接失败并打印缺少的路径和文件，不会悄悄退回云端或改用其它引擎。
 
 ### 环境变量
 
@@ -50,10 +61,12 @@ pnpm --dir web build
 | `SONBOOK_WEB_DIR` | `web/dist` | 托管的前端构建目录 |
 | `SONBOOK_LOG_LEVEL` | `info` | uvicorn 日志级别 |
 | `SONBOOK_PYTHON` | `.venv/bin/python` | 启动脚本使用的 Python |
+| `SONBOOK_TTS_MODEL_DIR` | `<数据目录>/models/kokoro-multi-lang-v1_1` | 本地 Kokoro 模型目录 |
+| `SONBOOK_TTS_PROVIDER` | `kokoro` | 朗读 provider；生产用 `kokoro`，自动测试用 `stub` |
 
 ## 测试
 
-后端测试（pytest + 真实 HTTP 服务进程 + 每个测试独立的数据目录）：
+后端测试（pytest + 真实 HTTP 服务进程 + 每个测试独立的数据目录；测试自动使用确定时长的 stub TTS provider，不需要真实模型）：
 
 ```bash
 .venv/bin/pytest
@@ -65,7 +78,15 @@ pnpm --dir web build
 pnpm test:e2e
 ```
 
-`pnpm test:e2e` 会先构建前端再运行 Playwright。E2E 通过 `Sonbook.command`（即 `./sonbook`）启动真实服务，所以请先完成上面的依赖安装。浏览器测试的 fixture 在 `tests/fixtures/`，用 `tests/fixtures/build_fixtures.py` 重新生成（生成结果已提交）。其中 `toc-grouped.epub` 覆盖目录分组，`illustrated.epub` 覆盖插图和脚注；后端测试还会用仓库根的样书《疗愈的饮食与断食.epub》验证真实目录、插图和脚注。
+`pnpm test:e2e` 会先构建前端再运行 Playwright。E2E 通过 `Sonbook.command`（即 `./sonbook`）启动真实服务，所以请先完成上面的依赖安装。E2E 同样自动配置 stub TTS：固定 2 秒音频，并让“然后离开了。”这一句第一次合成失败，用来覆盖错误提示和重试。浏览器测试的 fixture 在 `tests/fixtures/`，用 `tests/fixtures/build_fixtures.py` 重新生成（生成结果已提交）。其中 `toc-grouped.epub` 覆盖目录分组，`illustrated.epub` 覆盖插图和脚注；后端测试还会用仓库根的样书《疗愈的饮食与断食.epub》验证真实目录、插图和脚注。
+
+真实 Kokoro 不进自动测试，用样书手动冒烟：
+
+```bash
+SONBOOK_TTS_MODEL_DIR="$PWD/bench/models/kokoro-multi-lang-v1_1" ./sonbook
+```
+
+打开 <http://localhost:8000>，上传样书《疗愈的饮食与断食》，打开一章后点任意句子；句子应被高亮并播放本机合成的音频，再次点击同一句应直接复用缓存。
 
 ## 当前内容模型
 
@@ -77,6 +98,8 @@ pnpm test:e2e
 - 插图按内容哈希命名并去重；`alt` 取自 EPUB。正文中的行内插图会把所在文字块在插图位置分成前后两段，以保持阅读顺序。
 - 脚注链接只保留链接里的文字（如 `[1]`）和脚注段落文字；阅读页把它们渲染成普通文字，不生成可跳转的链接。
 - 书导入后不可变；重复上传按源文件 SHA-256 去重；损坏或不支持的文件返回明确错误，已导入的书不受影响。
+- 句子音频按缓存键（引擎、模型、音色、合成参数和规整后的文本）落在 `data/audio/<哈希前两位>/<哈希>.wav`，缓存记录在 SQLite 的 `segments` 表；同一句再次播放不会重新合成，合成失败会记录状态并在下次请求时重试。
+- 生产路径只调用本机 Kokoro；仓库里没有任何云端 TTS 调用。
 - ticket 01 导入的旧书没有按目录重新分组；它们仍按当时的 spine 文档显示章节。重新导入同一文件会按哈希去重，不会自动迁移；需要新分组时请删除对应数据后重新上传。
 
 ## 目录结构
@@ -96,6 +119,9 @@ src/sonbook/
   epub.py               # EPUB 校验与解析、NCX 目录分组、段落与插图提取
   sentences.py          # 句子边界规则
   models.py             # 句子/段落/章节与段落块/插图块模型
+  tts.py                # provider 接口、文本规整、分段缓存与 TtsService
+  tts_providers.py      # 本地 Kokoro provider 和确定性的测试 stub
+  audio.py              # 把采样写成 WAV
 tests/                  # 后端测试（真实服务进程）和 EPUB fixtures
 web/                    # React + TypeScript + Vite 前端
 e2e/                    # Playwright 浏览器测试
@@ -112,5 +138,7 @@ playwright.config.ts
 - `GET /api/books/{id}/images/{name}`
 - `GET /api/books/{id}/chapters`
 - `GET /api/books/{id}/chapters/{ordinal}`
+- `GET /api/books/{id}/chapters/{ordinal}/playback?from={sentenceOrdinal}`：按需合成（或复用缓存）该句，返回 `audioUrl`、单句 `timeline`、`next`、`chapterEnd` 和 `nextChapterOrdinal`；ticket 04 会在同一个接口上增加播放块和时间线
+- `GET /api/audio/{cacheKey}`：返回缓存的分段音频，带长期缓存头
 
 导入在后台线程完成，`GET /api/books/{id}` 的 `status` 从 `importing` 变为 `ready`，失败时变为 `failed` 并带 `error`。`GET /api/books/{id}/chapters` 是按目录排列的章节列表（即目录）；章节接口返回段落、句子和按顺序混排段落/插图的 `blocks`，供后续 ticket 的跟读高亮、点句播放和续听使用。

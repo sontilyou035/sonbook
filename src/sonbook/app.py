@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from .api import router
 from .importer import ImportWorker
 from .store import Store
+from .tts import TtsService
+from .tts_providers import create_tts_provider
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -27,6 +29,8 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Fas
     store = Store(data_path / "sonbook.sqlite3")
     store.initialize()
     worker = ImportWorker(store, data_path / "books")
+    tts = TtsService(store, data_path, create_tts_provider(data_path))
+    tts.start()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -35,11 +39,13 @@ def create_app(data_dir: Path | None = None, web_dir: Path | None = None) -> Fas
             yield
         finally:
             worker.stop()
+            tts.stop()
 
     app = FastAPI(title="Sonbook", lifespan=lifespan)
     app.state.data_dir = data_path
     app.state.store = store
     app.state.worker = worker
+    app.state.tts = tts
     app.state.upload_lock = threading.Lock()
     app.include_router(router)
 

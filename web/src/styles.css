@@ -518,6 +518,68 @@ select {
 
 .sentence {
   border-radius: 4px;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.sentence:hover {
+  background: rgba(199, 146, 75, 0.14);
+}
+
+.sentence:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sentence.is-reading {
+  background: rgba(199, 146, 75, 0.3);
+  box-shadow: 0 0 0 2px rgba(199, 146, 75, 0.3);
+}
+
+.sentence.is-pending {
+  background: rgba(199, 146, 75, 0.18);
+}
+
+.sentence-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  padding: 1px 4px 1px 8px;
+  border: 1px solid rgba(163, 49, 35, 0.28);
+  border-radius: 999px;
+  background: rgba(196, 73, 52, 0.09);
+  color: #8c2f21;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Noto Sans SC', sans-serif;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  text-indent: 0;
+  vertical-align: middle;
+}
+
+.sentence-retry {
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.sentence-retry:hover {
+  background: rgba(140, 47, 33, 0.1);
+}
+
+.reader-status {
+  margin: -20px 0 24px;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
 }
 
 @media (max-width: 760px) {

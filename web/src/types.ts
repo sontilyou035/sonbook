@@ -52,3 +52,27 @@ export interface Chapter {
   paragraphs: Paragraph[]
   blocks: ChapterBlock[]
 }
+
+export interface PlaybackTimelineEntry {
+  sentenceOrdinal: number
+  startMs: number
+  endMs: number
+}
+
+export interface PlaybackCursor {
+  sentenceOrdinal: number
+  offsetMs: number
+}
+
+export interface Playback {
+  bookId: string
+  chapterOrdinal: number
+  sentenceId: string
+  audioUrl: string
+  mediaType: string
+  durationMs: number
+  timeline: PlaybackTimelineEntry[]
+  next: PlaybackCursor | null
+  chapterEnd: boolean
+  nextChapterOrdinal: number | null
+}
