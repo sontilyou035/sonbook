@@ -30,7 +30,7 @@ from .audio import (
     transcode_to_aac,
     wav_duration_ms,
 )
-from .speech_text import has_speakable_text, normalize_text
+from .speech_text import has_speakable_text, normalize_text, pronunciation_tag
 
 logger = logging.getLogger("sonbook.tts")
 
@@ -143,6 +143,9 @@ def segment_cache_key(identity: TtsIdentity, normalized_text: str) -> str:
         },
         "text": normalized_text,
     }
+    tone_tag = pronunciation_tag(normalized_text)
+    if tone_tag:
+        payload["pronunciation"] = tone_tag
     encoded = json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )

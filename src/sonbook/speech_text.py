@@ -110,11 +110,30 @@ _CLAUSE_AFTER_END = re.compile(r"([。！？])[，、；：]+")
 _LEADING_COMMA_AFTER_OPEN = re.compile(r"([（(])\s*[，、]")
 _TRAILING_COMMA_BEFORE_CLOSE = re.compile(r"[，、]\s*([）)])")
 
+PRONUNCIATION_VERSION = "zh-tone-1"
+_PRONUNCIATION_PHRASES = ("明白", "不懂")
+
 
 def has_speakable_text(text: str) -> bool:
     """Whether *text* contains anything a voice can actually say."""
 
     return any(character.isalnum() for character in text)
+
+
+def pronunciation_tag(text: str) -> str:
+    """Cache tag for text affected by the app's pronunciation overrides.
+
+    The override lexicon itself is loaded by the Kokoro provider. Keeping the
+    tag only on affected text invalidates their cached audio without throwing
+    away every other segment. Bump ``PRONUNCIATION_VERSION`` whenever the
+    override entries change.
+    """
+
+    return (
+        PRONUNCIATION_VERSION
+        if any(phrase in text for phrase in _PRONUNCIATION_PHRASES)
+        else ""
+    )
 
 
 def _replace_ellipsis(text: str, match: re.Match[str]) -> str:

@@ -40,6 +40,9 @@ KOKORO_SID = 3
 KOKORO_THREADS = 4
 KOKORO_BACKGROUND_THREADS = 2
 KOKORO_SAMPLE_RATE = 24000
+KOKORO_PRONUNCIATION_OVERRIDES = (
+    Path(__file__).with_name("tts_pronunciation_zh.txt")
+)
 
 
 class StubTtsProvider:
@@ -179,6 +182,10 @@ class KokoroTtsProvider:
             },
         )
         model_dir = self.model_dir
+        if not KOKORO_PRONUNCIATION_OVERRIDES.is_file():
+            raise TtsUnavailableError(
+                f"找不到发音覆盖词典：{KOKORO_PRONUNCIATION_OVERRIDES}"
+            )
         try:
             kokoro = sherpa_onnx.OfflineTtsKokoroModelConfig(
                 model=str(model_dir / "model.onnx"),
@@ -188,6 +195,7 @@ class KokoroTtsProvider:
                     [
                         str(model_dir / "lexicon-us-en.txt"),
                         str(model_dir / "lexicon-zh.txt"),
+                        str(KOKORO_PRONUNCIATION_OVERRIDES),
                     ]
                 ),
             )

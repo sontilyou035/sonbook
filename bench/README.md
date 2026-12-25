@@ -323,3 +323,43 @@ On the same machine, the ZipVoice paragraph run produced 95.1 s of audio in
 about 10 minutes (measured per-paragraph RTF 3.1–8.9). It is not a candidate for
 the default realtime path; it could only be an optional, slow, background
 pre-generation engine.
+
+### Contextual tone and pronunciation overrides (2026-12-25, later)
+
+The owner singled out this standard sentence:
+
+> 那时我不懂，只觉得等待漫长；如今才明白，许多好东西都需要时间。
+
+and asked for “懂” and the “白” in “明白” to be first tone in speech rather than
+the isolated-character tones (懂 3, 白 2). The request came with the caveat
+“语气就是正常人说话”, using the example of question-particle “啊” changing to
+second tone.
+
+Kokoro's Chinese lexicon is phrase/character based and already contains some
+sandhi or neutral forms (`你好` 2+3, `可以` 2+3, `什么`/`怎么` with neutral
+second syllable, `觉得` with neutral second syllable), but it has:
+
+- no `明白` entry, so it reads 明2 + 白2; natural Mandarin usually has 白
+  neutral (tone 5);
+- no `不懂` entry, so it reads 不4 + 懂3; the owner requested 懂 as tone 1;
+- no general tone-sandhi/neutral-tone processor; this needs a custom lexicon
+  or a separate tokenization path.
+
+Added:
+
+- `src/sonbook/tts_pronunciation_zh.txt`, loaded after the built-in lexicon by
+  `KokoroTtsProvider`. Current entries map `明白` to 明2+白1 and `不懂` to
+  不4+懂1 (the owner's literal request). Verified with Kokoro debug logs:
+  `Lexicon matched: '不懂' -> 'ㄅ ㄨ 4 ㄉ 中 1'` and the analogous `明白`.
+- `PRONUNCIATION_VERSION` plus a per-text `pronunciation_tag` in
+  `speech_text.py`; `segment_cache_key` only adds the tag for text containing
+  an overridden phrase, so unaffected segments keep their cached audio.
+- Tone A/B clips for that sentence in the audition page: original (懂3/白2),
+  literal request (懂1/白1), natural reference (懂3/白5), and mixed (懂1/白5).
+  The standard test book uses the literal request.
+
+The main book's background generation was paused while this tone experiment is
+being evaluated; the standard test book is generated separately. If “一声”
+was meant as natural neutral/light tone rather than literal tone 1, switching
+the lexicon entries and bumping `PRONUNCIATION_VERSION` will make only affected
+cached segments regenerate.

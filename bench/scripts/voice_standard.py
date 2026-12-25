@@ -27,6 +27,7 @@ LEXICON_EN = REPO / "bench/models/zipvoice/lexicon-en-us.txt"
 REF_AUDIO = REPO / "bench/samples/kokoro_v1_1_sid3_zf_001.wav"
 REF_TEXT_FILE = REPO / "bench/text/sample.txt"
 TEXT_FILE = REPO / "docs/voice-standard-zh.txt"
+PRONUNCIATION_OVERRIDES = REPO / "src/sonbook/tts_pronunciation_zh.txt"
 OUT = REPO / "bench/samples/voice-standard"
 PAUSE_MS = 150
 
@@ -59,7 +60,13 @@ def load_kokoro(sid: int = 3, threads: int = 4):
         model=str(MODEL_DIR / "model.onnx"),
         voices=str(MODEL_DIR / "voices.bin"),
         tokens=str(MODEL_DIR / "tokens.txt"),
-        lexicon=",".join([str(MODEL_DIR / "lexicon-us-en.txt"), str(MODEL_DIR / "lexicon-zh.txt")]),
+        lexicon=",".join(
+            [
+                str(MODEL_DIR / "lexicon-us-en.txt"),
+                str(MODEL_DIR / "lexicon-zh.txt"),
+                str(PRONUNCIATION_OVERRIDES),
+            ]
+        ),
     )
     config = sherpa_onnx.OfflineTtsConfig(
         model=sherpa_onnx.OfflineTtsModelConfig(

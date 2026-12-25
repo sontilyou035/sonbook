@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from sonbook.speech_text import has_speakable_text, normalize_text
+from sonbook.speech_text import (
+    PRONUNCIATION_VERSION,
+    has_speakable_text,
+    normalize_text,
+    pronunciation_tag,
+)
 
 
 @pytest.mark.parametrize(
@@ -61,3 +66,9 @@ def test_normalize_text_expands_or_removes_unspoken_marks(raw: str, spoken: str)
 @pytest.mark.parametrize("raw", ["——", "……", "“”", "《》", "   "])
 def test_punctuation_only_text_has_nothing_to_speak(raw: str) -> None:
     assert not has_speakable_text(normalize_text(raw))
+
+
+def test_pronunciation_tag_marks_only_text_with_tone_overrides() -> None:
+    assert pronunciation_tag("那时我不懂，如今才明白。") == PRONUNCIATION_VERSION
+    assert pronunciation_tag("如今才明白，许多事都需要时间。") == PRONUNCIATION_VERSION
+    assert pronunciation_tag("那时的我，如今才知道。") == ""
