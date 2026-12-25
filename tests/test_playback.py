@@ -44,7 +44,7 @@ def _playback(
 def _probe_audio(data: bytes) -> dict:
     """Ask ffmpeg's probe tools what the delivered audio actually is."""
 
-    with tempfile.NamedTemporaryFile(suffix=".m4a") as handle:
+    with tempfile.NamedTemporaryFile(suffix=".wav") as handle:
         handle.write(data)
         handle.flush()
         result = subprocess.run(
@@ -84,11 +84,11 @@ def _ready_book(client, upload, wait_for_import, filename="first-book.epub"):
 def _audio_fetch(client: httpx.Client, body: dict) -> httpx.Response:
     response = client.get(body["audioUrl"])
     assert response.status_code == 200, response.text
-    assert response.headers["content-type"].startswith("audio/mp4")
+    assert response.headers["content-type"].startswith("audio/wav")
     return response
 
 
-def test_clicking_a_sentence_returns_a_small_compressed_first_block(
+def test_clicking_a_sentence_returns_a_small_lossless_first_block(
     client, upload, wait_for_import, server, tts_calls
 ):
     assert [event["event"] for event in tts_calls(server.data_dir)] == ["warm"]
@@ -101,7 +101,7 @@ def test_clicking_a_sentence_returns_a_small_compressed_first_block(
     body = response.json()
     assert body["sentenceId"] == sentence["id"]
     assert body["audioUrl"].startswith("/api/audio/")
-    assert body["mediaType"] == "audio/mp4"
+    assert body["mediaType"] == "audio/wav"
     assert body["durationMs"] == 1000
     assert body["timeline"] == [
         {
@@ -115,11 +115,10 @@ def test_clicking_a_sentence_returns_a_small_compressed_first_block(
     assert body["nextChapterOrdinal"] == 1
 
     audio = _audio_fetch(client, body)
-    assert not audio.content.startswith(b"RIFF")
-    assert len(audio.content) < 20000  # compressed, not a 48 kB PCM WAV second
+    assert audio.content.startswith(b"RIFF")
     assert _probe_audio(audio.content) == {
         "duration_ms": 1000,
-        "codec": "aac",
+        "codec": "pcm_s16le",
         "sample_rate": 24000,
         "channels": 1,
     }
@@ -169,10 +168,10 @@ def test_max_ms_packs_consecutive_sentences_into_one_accurate_block(
     assert body["nextChapterOrdinal"] == 1
 
     audio = _audio_fetch(client, body)
-    assert not audio.content.startswith(b"RIFF")
+    assert audio.content.startswith(b"RIFF")
     assert _probe_audio(audio.content) == {
         "duration_ms": 3300,
-        "codec": "aac",
+        "codec": "pcm_s16le",
         "sample_rate": 24000,
         "channels": 1,
     }
@@ -224,7 +223,7 @@ def test_sentence_gap_is_in_the_assembled_audio_and_the_timeline(
     audio = _audio_fetch(client, body)
     assert _probe_audio(audio.content) == {
         "duration_ms": 4450,
-        "codec": "aac",
+        "codec": "pcm_s16le",
         "sample_rate": 24000,
         "channels": 1,
     }
@@ -506,7 +505,7 @@ def test_punctuation_only_sentence_plays_a_short_silence(
     ]
     assert _probe_audio(_audio_fetch(client, body).content) == {
         "duration_ms": 250,
-        "codec": "aac",
+        "codec": "pcm_s16le",
         "sample_rate": 24000,
         "channels": 1,
     }

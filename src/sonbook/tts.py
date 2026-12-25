@@ -19,15 +19,12 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .audio import (
-    AAC_BITRATE,
-    AAC_CHANNELS,
-    AAC_CODEC,
-    AAC_CONTAINER,
-    AAC_MEDIA_TYPE,
-    AAC_SAMPLE_RATE,
-    AudioProcessingError,
+    AUDIO_CHANNELS,
+    AUDIO_CODEC,
+    AUDIO_CONTAINER,
+    AUDIO_MEDIA_TYPE,
+    AUDIO_SAMPLE_RATE,
     silent_wav,
-    transcode_to_aac,
     wav_duration_ms,
 )
 from .speech_text import has_speakable_text, normalize_text, pronunciation_tag
@@ -135,11 +132,10 @@ def segment_cache_key(identity: TtsIdentity, normalized_text: str) -> str:
         "voice": identity.voice,
         "params": identity.params,
         "encoding": {
-            "container": AAC_CONTAINER,
-            "codec": AAC_CODEC,
-            "bitrate": AAC_BITRATE,
-            "sample_rate": AAC_SAMPLE_RATE,
-            "channels": AAC_CHANNELS,
+            "container": AUDIO_CONTAINER,
+            "codec": AUDIO_CODEC,
+            "sample_rate": AUDIO_SAMPLE_RATE,
+            "channels": AUDIO_CHANNELS,
         },
         "text": normalized_text,
     }
@@ -255,23 +251,12 @@ class TtsService:
     def _synthesize_silence(
         self, normalized: str, cache_key: str, params_json: str
     ) -> SegmentAudio:
-        try:
-            compressed = transcode_to_aac(
-                silent_wav(SILENCE_DURATION_MS, AAC_SAMPLE_RATE)
-            )
-        except AudioProcessingError as exc:
-            message = f"静音片段生成失败：{exc}"
-            logger.exception(
-                "AAC encoding failed for silent cache key %s", cache_key
-            )
-            self._record_failure(cache_key, normalized, params_json, message)
-            raise SynthesisError(f"朗读失败：{message}") from exc
-
-        relative_path = Path("audio") / cache_key[:2] / f"{cache_key}.m4a"
+        audio = silent_wav(SILENCE_DURATION_MS, AUDIO_SAMPLE_RATE)
+        relative_path = Path("audio") / cache_key[:2] / f"{cache_key}.wav"
         target = self.data_dir / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f"{target.name}.{threading.get_ident()}.tmp")
-        temporary.write_bytes(compressed)
+        temporary.write_bytes(audio)
         temporary.replace(target)
 
         self.store.mark_segment_ready(
@@ -282,7 +267,7 @@ class TtsService:
             params_json=params_json,
             text=normalized,
             audio_path=relative_path.as_posix(),
-            media_type=AAC_MEDIA_TYPE,
+            media_type=AUDIO_MEDIA_TYPE,
             duration_ms=SILENCE_DURATION_MS,
         )
         return SegmentAudio(
@@ -364,21 +349,14 @@ class TtsService:
         from_wav = wav_duration_ms(result.audio)
         if from_wav is not None:
             duration_ms = from_wav
-        try:
-            compressed = transcode_to_aac(result.audio)
-        except AudioProcessingError as exc:
-            message = f"音频压缩失败：{exc}"
-            logger.exception("AAC encoding failed for cache key %s", cache_key)
-            self._record_failure(cache_key, normalized, params_json, message)
-            raise SynthesisError(f"朗读失败：{message}") from exc
-
-        relative_path = Path("audio") / cache_key[:2] / f"{cache_key}.m4a"
+        audio = result.audio
+        relative_path = Path("audio") / cache_key[:2] / f"{cache_key}.wav"
         target = self.data_dir / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(
             f"{target.name}.{threading.get_ident()}.tmp"
         )
-        temporary.write_bytes(compressed)
+        temporary.write_bytes(audio)
         temporary.replace(target)
 
         self.store.mark_segment_ready(
@@ -389,7 +367,7 @@ class TtsService:
             params_json=params_json,
             text=normalized,
             audio_path=relative_path.as_posix(),
-            media_type=AAC_MEDIA_TYPE,
+            media_type=AUDIO_MEDIA_TYPE,
             duration_ms=duration_ms,
         )
         return SegmentAudio(

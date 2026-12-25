@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from .audio import AUDIO_MEDIA_TYPE
 from .content import chapter_sentences
 from .epub import EpubError, EpubInfo, inspect_epub
 from .importer import ImportWorker
@@ -428,7 +429,7 @@ def get_audio(request: Request, cache_key: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="找不到这段音频")
     return FileResponse(
         audio_path,
-        media_type=segment["media_type"] or "audio/mp4",
+        media_type=segment["media_type"] or AUDIO_MEDIA_TYPE,
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
 
@@ -441,12 +442,12 @@ def get_block(request: Request, block_key: str) -> FileResponse:
         request.app.state.data_dir
         / "blocks"
         / block_key[:2]
-        / f"{block_key}.m4a"
+        / f"{block_key}.wav"
     )
     if not block_path.is_file():
         raise HTTPException(status_code=404, detail="找不到这个播放块")
     return FileResponse(
         block_path,
-        media_type="audio/mp4",
+        media_type=AUDIO_MEDIA_TYPE,
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )

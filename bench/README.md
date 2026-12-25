@@ -379,7 +379,7 @@ rate computed after `-40 dB` silence detection):
 | Active speech rate | ~263 CJK/min | ~265 CJK/min |
 | Pause median / count | ~0.32 s / 19 per min | ~0.21 s / 27 per min |
 | Integrated loudness | -15.8 LUFS | -24.4 LUFS |
-| Format | 44.1 kHz stereo MP3 | 24 kHz mono WAV; app AAC 48 kbps |
+| Format | 44.1 kHz stereo MP3 | 24 kHz mono WAV; app was AAC 48 kbps at analysis time, now lossless WAV |
 
 The pitch and timbre gap is larger than the speech-rate gap. After the owner
 selected route 2 and confirmed personal-use permission, a 9.85 s clean
@@ -408,3 +408,22 @@ Noise investigation:
   texture is reduced in FP32 and has been accepted by the owner; (c) the main book's
   background generation remains paused, and switching provider invalidates the
   old Kokoro cache for that book if it is later resumed.
+
+### App audio "沙沙" noise fix (same day, later)
+
+The owner reported a persistent hiss in the standard test book even though the
+FP32 page samples were clean. The FP32 cache key matched the standard book, so
+the model/precision was not the difference. A same-take A/B showed:
+
+- Raw FP32 WAV and single-pass MP3 128k: clean to the owner's ear.
+- App's single-segment preview was actually returned directly from the cached
+  **AAC 48 kbps** segment; multi-segment playback blocks re-encoded AAC again.
+- The page had used a single lossy encode, while the App had used a lower-bitrate
+  encode and potentially a second lossy pass.
+
+The disk audio path was changed to lossless WAV for both segments and playback
+blocks: no AAC/MP3 transcoding occurs after the provider returns audio, and
+`audio/wav` is served. This increases storage to roughly 2.9 MB/minute of audio
+(GB-scale for a long book) but removes codec noise and encoder-delay concerns.
+The main book remains paused; the standard test book was regenerated with the
+new format for verification. See ADR-0006.

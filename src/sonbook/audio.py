@@ -1,7 +1,8 @@
 """Audio encoding helpers.
 
-Providers produce PCM samples. Long-term cached segments are stored as AAC in
-an MP4 container; playback blocks are assembled from those compressed segments.
+Providers produce PCM WAV. Cached segments and assembled playback blocks are
+stored losslessly as WAV so no codec generation loss or encoder delay is added
+between the TTS output and the browser.
 """
 
 from __future__ import annotations
@@ -13,12 +14,11 @@ import tempfile
 import wave
 from pathlib import Path
 
-AAC_SAMPLE_RATE = 24000
-AAC_CHANNELS = 1
-AAC_BITRATE = "48k"
-AAC_MEDIA_TYPE = "audio/mp4"
-AAC_CONTAINER = "mp4"
-AAC_CODEC = "aac"
+AUDIO_SAMPLE_RATE = 24000
+AUDIO_CHANNELS = 1
+AUDIO_MEDIA_TYPE = "audio/wav"
+AUDIO_CONTAINER = "wav"
+AUDIO_CODEC = "pcm_s16le"
 
 
 class AudioProcessingError(Exception):
@@ -40,7 +40,9 @@ def encode_wav(samples, sample_rate: int) -> bytes:
     return buffer.getvalue()
 
 
-def silent_wav(duration_ms: int, sample_rate: int = 24000) -> bytes:
+def silent_wav(
+    duration_ms: int, sample_rate: int = AUDIO_SAMPLE_RATE
+) -> bytes:
     import numpy as np
 
     frames = int(round(sample_rate * duration_ms / 1000))
@@ -82,65 +84,24 @@ def _run_ffmpeg(args: list[str], *, input_bytes: bytes | None = None) -> None:
         raise AudioProcessingError(message or "ffmpeg 音频处理失败")
 
 
-def transcode_to_aac(
-    audio: bytes,
-    *,
-    sample_rate: int = AAC_SAMPLE_RATE,
-    bitrate: str = AAC_BITRATE,
-) -> bytes:
-    """Encode provider audio (typically WAV) as AAC in an MP4 container."""
-
-    if not audio:
-        raise AudioProcessingError("没有可以压缩的音频")
-    with tempfile.TemporaryDirectory(prefix="sonbook-audio-") as directory:
-        target = Path(directory) / "segment.m4a"
-        _run_ffmpeg(
-            [
-                "-i",
-                "pipe:0",
-                "-vn",
-                "-ac",
-                str(AAC_CHANNELS),
-                "-ar",
-                str(sample_rate),
-                "-c:a",
-                AAC_CODEC,
-                "-b:a",
-                bitrate,
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                str(target),
-            ],
-            input_bytes=audio,
-        )
-        data = target.read_bytes()
-    if not data:
-        raise AudioProcessingError("音频压缩后为空")
-    return data
-
-
-def concat_to_aac(
+def concat_to_wav(
     segments: list[tuple[Path, int, int]],
     *,
-    sample_rate: int = AAC_SAMPLE_RATE,
-    bitrate: str = AAC_BITRATE,
+    sample_rate: int = AUDIO_SAMPLE_RATE,
     pause_ms: int = 0,
 ) -> bytes:
-    """Concatenate compressed segment slices into one AAC block.
+    """Concatenate WAV segment slices into one WAV playback block.
 
-    Each item is ``(path, start_ms, duration_ms)``. Source segments may decode
-    with codec padding; trimming each slice back to its server-side duration
-    keeps the block duration equal to the timeline. When ``pause_ms`` is
-    positive, a silent gap of that length is inserted between consecutive
-    segments, exactly matching the block timeline.
+    Each item is ``(path, start_ms, duration_ms)``. Trimming each slice back to
+    its server-side duration keeps the block duration equal to the timeline.
+    When ``pause_ms`` is positive, a silent gap of that length is inserted
+    between consecutive segments, exactly matching the block timeline.
     """
 
     if not segments:
         raise AudioProcessingError("没有可以拼接的音频")
     with tempfile.TemporaryDirectory(prefix="sonbook-block-") as directory:
-        target = Path(directory) / "block.m4a"
+        target = Path(directory) / "block.wav"
         args: list[str] = []
         filters: list[str] = []
         sources: list[str] = []
@@ -174,17 +135,13 @@ def concat_to_aac(
                 "[out]",
                 "-vn",
                 "-ac",
-                str(AAC_CHANNELS),
+                str(AUDIO_CHANNELS),
                 "-ar",
                 str(sample_rate),
                 "-c:a",
-                AAC_CODEC,
-                "-b:a",
-                bitrate,
-                "-movflags",
-                "+faststart",
+                AUDIO_CODEC,
                 "-f",
-                "mp4",
+                "wav",
                 str(target),
             ]
         )

@@ -16,14 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .audio import (
-    AAC_BITRATE,
-    AAC_CHANNELS,
-    AAC_CODEC,
-    AAC_CONTAINER,
-    AAC_MEDIA_TYPE,
-    AAC_SAMPLE_RATE,
+    AUDIO_CHANNELS,
+    AUDIO_CODEC,
+    AUDIO_CONTAINER,
+    AUDIO_MEDIA_TYPE,
+    AUDIO_SAMPLE_RATE,
     AudioProcessingError,
-    concat_to_aac,
+    concat_to_wav,
 )
 from .content import plan_sentence_pieces
 from .tts import (
@@ -65,11 +64,10 @@ def _block_cache_key(entries: list[_Entry]) -> str:
             for entry in entries
         ],
         "encoding": {
-            "container": AAC_CONTAINER,
-            "codec": AAC_CODEC,
-            "bitrate": AAC_BITRATE,
-            "sample_rate": AAC_SAMPLE_RATE,
-            "channels": AAC_CHANNELS,
+            "container": AUDIO_CONTAINER,
+            "codec": AUDIO_CODEC,
+            "sample_rate": AUDIO_SAMPLE_RATE,
+            "channels": AUDIO_CHANNELS,
             "pause_ms": SEGMENT_PAUSE_MS,
         },
     }
@@ -79,7 +77,7 @@ def _block_cache_key(entries: list[_Entry]) -> str:
 
 def _ensure_block_file(data_dir: Path, entries: list[_Entry]) -> str:
     block_key = _block_cache_key(entries)
-    target = data_dir / "blocks" / block_key[:2] / f"{block_key}.m4a"
+    target = data_dir / "blocks" / block_key[:2] / f"{block_key}.wav"
     if target.is_file():
         return block_key
     with _BLOCK_BUILD_LOCK:
@@ -87,7 +85,7 @@ def _ensure_block_file(data_dir: Path, entries: list[_Entry]) -> str:
             return block_key
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            audio = concat_to_aac(
+            audio = concat_to_wav(
                 [
                     (entry.segment.path, entry.start_ms, entry.length_ms)
                     for entry in entries
@@ -293,7 +291,7 @@ def build_playback_block(
     return {
         "sentenceId": target.get("id"),
         "audioUrl": audio_url,
-        "mediaType": AAC_MEDIA_TYPE,
+        "mediaType": AUDIO_MEDIA_TYPE,
         "durationMs": duration_ms,
         "timeline": timeline,
         "next": next_cursor,
