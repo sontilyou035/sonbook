@@ -69,10 +69,12 @@ EPUB ──► 解析/内容模型 ──► 阅读页（React）
 ### 引擎与声音
 
 - sherpa-onnx 2.0.4，模型 `kokoro-multi-lang-v1_1`（上游 Kokoro-82M-v1.1-zh）。
-- 音色 `zf_001`（sid 3）；模型共 103 个说话人，v1 固定使用这一个。
+- Kokoro 音色 `zf_001`（sid 3）；模型共 103 个说话人，v1 固定使用这一个。
+- 可通过 `data/tts.json`（环境变量 `SONBOOK_TTS_PROVIDER` 优先）切换 provider。当前配置为 `zipvoice`：本地零样本克隆，模型 `zipvoice-distill-fp32-zh-en-emilia`（ZipVoice-Distill，FP32 encoder/decoder，24 kHz），参考为 `data/voice_refs/caiyu/reference.wav` + `reference.txt`，速度 1.0、4 steps。参考素材仅本机个人使用。未配置时回退 `kokoro`。MOSS-TTS-Nano 因当前 Intel Mac / Python 3.13 装不上其 torch 依赖，尚未接入。
 - 开启数字/日期/电话规则 FST（`number-zh.fst`、`date-zh.fst`、`phone-zh.fst`），否则 `50` 这类数字会被丢弃。
 - 前台朗读用 4 线程的常驻实例；后台预生成用同一个模型、音色和参数的第二个实例，2 线程，见 [ADR-0004](./adr/0004-foreground-background-tts-instances.md)。两个实例共享磁盘缓存和进程内缓存键锁，不共享队列。启动时两个实例都加载并预热（后台生成关闭时只加载前台）。
 - 引擎通过 provider 接口封装：`synthesize(text, voice, params) -> { audio, durationMs }`。以后换引擎/音色只需实现新 provider，但换声音要重新合成整本音频。
+- ZipVoice 克隆使用参考音频文本和内容哈希作为 voice 身份的一部分（`reference_sha256`）；前台与后台各自加载一份模型，缓存键一致。它不读取 Kokoro 的 `tts_pronunciation_zh.txt`；ZipVoice 的语速较参考偏快、且默认不按标点停顿，接入后仍需继续评估/调参。FP32 用于减轻 int8 量化可能带来的金属质感，代价是显存/内存和加载时间更大。
 - 取样基准（同一台机器）：Kokoro 4 线程 RTF ≈ 0.37，即 10 小时音频约 3.7 小时合成；Melo 约 0.25（备选，只有一个女声）；系统 `say` 约 0.055（质量明显更差，仅兜底）。
 
 ### 合成单位与缓存
@@ -201,6 +203,7 @@ v1 验收以样书《疗愈的饮食与断食》为准：
 | 首播 5 秒目标 | 依赖模型已预热、第一句切小块、前台实例和优先级；服务刚启动时先预热，首次播放可能更慢 |
 | 前台与后台各一份模型 | 内存约翻倍、启动多预热一份；后台限 2 线程，见 ADR-0004 |
 | Intel CPU 预生成慢 | RTF ≈ 0.37；后台跑整本约数小时，可在空闲时生成；可暂停 |
+| ZipVoice 克隆 | 本机 RTF 约 3–4（标准段落 18s 音频需约 45s），整本后台生成很慢；当前 FP32 仍可能有残留金属质感/标点停顿偏差，MOSS 尚未接入 |
 | 句子切分 | 服务端统一切分；切错只影响高亮粒度，不影响音频播放；规则集中以便修正 |
 | 数字/英文/符号 | 数字走规则 FST；`%`、`℃`、常见单位、范围/分数/比例、`→`、`×`、破折号、括号、中文词间空格已在规整阶段处理；书内已知的词典缺失英文缩写按字母/词形展开（`USDA`、`mTOR`、`LDL` 等）；其他未知缩写/符号仍可能被引擎跳过，需要补词典 |
 | 上标脚注 | 裸数字上标按 `[n]` 处理；非数字上标没有语义，仍会作为正文送进 TTS，属于已知限制 |

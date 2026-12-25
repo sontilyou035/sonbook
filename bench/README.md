@@ -363,3 +363,47 @@ being evaluated; the standard test book is generated separately. If “一声”
 was meant as natural neutral/light tone rather than literal tone 1, switching
 the lexicon entries and bumping `PRONUNCIATION_VERSION` will make only affected
 cached segments regenerate.
+
+### Cai Yu reference and local ZipVoice clone (2026-12-25, later still)
+
+The owner supplied a 11:56 episode of 《蔡钰·商业参考》 (44.1 kHz stereo,
+~130 kbps) and its PDF. The article is about 2,695 CJK characters; the audio
+is a human read of the article with small spoken additions, while the PDF's
+comments section is not in the audio. Analysis of the reference (speech-only
+rate computed after `-40 dB` silence detection):
+
+| Metric | Cai Yu reference | Kokoro zf_001 standard sample |
+|---|---|---|
+| F0 median | ~188–198 Hz | ~264–269 Hz |
+| F0 variation (SD) | ~3.7–5.4 semitones | ~2.7–3.5 semitones |
+| Active speech rate | ~263 CJK/min | ~265 CJK/min |
+| Pause median / count | ~0.32 s / 19 per min | ~0.21 s / 27 per min |
+| Integrated loudness | -15.8 LUFS | -24.4 LUFS |
+| Format | 44.1 kHz stereo MP3 | 24 kHz mono WAV; app AAC 48 kbps |
+
+The pitch and timbre gap is larger than the speech-rate gap. After the owner
+selected route 2 and confirmed personal-use permission, a 9.85 s clean
+reference was cut from the article beginning (intro music and greeting removed;
+`reference.wav`/`reference.txt` kept under `data/voice_refs/caiyu/`). ZipVoice
+zero-shot cloning gave median F0 ~195–202 Hz, much closer than Kokoro. The
+owner preferred speed 1.0 (ZipVoice's default was also reasonable in timing;
+speed 0.86 added more pauses but was not chosen) and noted a metallic friction
+texture.
+
+Noise investigation:
+
+- Downloaded the unquantized FP32 ZipVoice-Distill `fm_decoder.onnx` (455 MB)
+  and `text_encoder.onnx` (17 MB) from `k2-fsa/ZipVoice`, and generated the same
+  reference/text at speed 1.0 as an A/B against the int8 model.
+- `samples/reference-voice/fp32.html` compares int8 vs FP32 on both the
+  reference text and the standard paragraph. The FP32 model was then stashed in
+  `data/models/zipvoice-distill-fp32-zh-en-emilia/` and selected through
+  `data/tts.json` (`{"provider": "zipvoice"}`); the app started with the clone
+  provider for testing.
+- MOSS-TTS-Nano was not integrated: `torch==2.7.0` has no installable wheel in
+  the current Intel Mac/Python 3.13 environment.
+- Known limits at this checkpoint: (a) ZipVoice output has little/no
+  punctuation pause at speed 1.0, unlike the human reference; (b) the metallic
+  texture may persist in FP32 and needs ear confirmation; (c) the main book's
+  background generation remains paused, and switching provider invalidates the
+  old Kokoro cache for that book if it is later resumed.
