@@ -155,7 +155,9 @@ def zipvoice_sample() -> None:
     gen.reference_sample_rate = ref_sr
     gen.reference_text = ref_text
     gen.num_steps = 4
-    gen.extra["min_char_in_sentence"] = "30"
+    # The Python binding returns a copy from .extra, so item assignment is
+    # silently lost; assign a fresh dict.
+    gen.extra = {"min_char_in_sentence": "30"}
     parts: list[np.ndarray] = []
     sr = 24000
     for index, paragraph in enumerate(paragraphs()):
