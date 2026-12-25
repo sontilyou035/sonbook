@@ -404,7 +404,8 @@ Noise investigation:
 - MOSS-TTS-Nano was not integrated: `torch==2.7.0` has no installable wheel in
   the current Intel Mac/Python 3.13 environment.
 - Known limits at this checkpoint: (a) ZipVoice output has little/no
-  punctuation pause at speed 1.0, unlike the human reference; (b) the metallic
+  punctuation pause at speed 1.0, unlike the human reference (enumeration marks
+  were later handled separately); (b) the metallic
   texture is reduced in FP32 and has been accepted by the owner; (c) the main book's
   background generation remains paused, and switching provider invalidates the
   old Kokoro cache for that book if it is later resumed.
@@ -427,3 +428,34 @@ blocks: no AAC/MP3 transcoding occurs after the provider returns audio, and
 (GB-scale for a long book) but removes codec noise and encoder-delay concerns.
 The main book remains paused; the standard test book was regenerated with the
 new format for verification. See ADR-0006.
+
+### Numbers and enumeration pronunciation (same day, later still)
+
+The owner reported that the standard text's dates/temperature/duration
+(“2025年12月25日”, “3.5℃”, “15分钟”) were not spoken, and that “AI、long COVID”
+came out as “ailong”. Root causes:
+
+- Kokoro's Chinese number/date FST has no equivalent in ZipVoice; the shared
+  normalization left Arabic digits in the text, and ZipVoice skips them.
+- ZipVoice's own sentence splitter merges short punctuation-delimited chunks
+  and concatenates them without inserting silence, so `、` is inaudible.
+
+Fixes:
+
+- `speech_text.normalize_text` now reads numbers in Chinese (4-digit years
+  digit-by-digit; otherwise `cn2an.an2cn` cardinal/decimal). New dependency:
+  `cn2an==0.5.24`.
+- `ZipVoiceTtsProvider` splits normalized text at every `、`, synthesizes the
+  pieces separately, and inserts 200 ms of silence between them. The pause
+  value participates in the provider identity/cache key.
+- The ZipVoice English lexicon also lacked `COVID`; a small tracked supplement
+  (`src/sonbook/lexicon-sonbook-en.txt`, `covid || kˈ oʊ v ɪ d`) is now passed
+  to the provider and its SHA-256 is part of the cache identity. This keeps
+  “long COVID” as an English phrase instead of reading only “long”.
+- Local faster-whisper verification of the new samples: the date sample was
+  transcribed as “2025年12月25日…3.5摄氏度”; the AI sentence had a detected
+  ~0.19 s gap after “AI”. Other punctuation marks still have no forced pause.
+
+Backend tests now cover the changed normalization expectations and the
+`、` split helper; the standard book was regenerated. The main book was still
+paused.

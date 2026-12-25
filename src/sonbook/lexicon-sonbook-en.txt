@@ -1,0 +1,4 @@
+# English terms that are missing from ZipVoice's lexicon but occur in the app.
+# Entries use the same IPA-ish format as lexicon-us-en.txt.
+covid || kˈ oʊ v ɪ d
+COVID || kˈ oʊ v ɪ d

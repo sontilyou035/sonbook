@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+import cn2an
+
 _WHITESPACE = re.compile(r"\s+")
 _FOOTNOTE_MARKER = re.compile(r"[\[［]\s*\d+\s*[\]］]")
 _REMOVE_BRACKETS = re.compile(r"[“”‘’《》〈〉【】「」『』]")
@@ -110,6 +112,10 @@ _CLAUSE_AFTER_END = re.compile(r"([。！？])[，、；：]+")
 _LEADING_COMMA_AFTER_OPEN = re.compile(r"([（(])\s*[，、]")
 _TRAILING_COMMA_BEFORE_CLOSE = re.compile(r"[，、]\s*([）)])")
 
+_DIGIT_READINGS = "零一二三四五六七八九"
+_YEAR = re.compile(r"(?<![A-Za-z0-9])(\d{4})(?=年度?|年代)")
+_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?")
+
 PRONUNCIATION_VERSION = "zh-tone-1"
 _PRONUNCIATION_PHRASES = ("明白", "不懂")
 
@@ -143,12 +149,39 @@ def _replace_ellipsis(text: str, match: re.Match[str]) -> str:
     return "。" if not rest else "，"
 
 
+def _number_to_chinese(text: str) -> str:
+    """Turn digits into readings the ZipVoice lexicon will actually speak.
+
+    ZipVoice's text frontend does not have a Chinese number-reading FST like
+    Kokoro's. Four-digit years are read digit by digit (2025年 -> 二零二五年);
+    everything else uses cardinal/decimal reading (15分钟 -> 十五分钟,
+    3.5℃ -> 三点五摄氏度). The text before this step already has symbols and
+    units expanded.
+    """
+
+    def year(match: re.Match[str]) -> str:
+        return "".join(
+            _DIGIT_READINGS[int(character)] for character in match.group(1)
+        )
+
+    def number(match: re.Match[str]) -> str:
+        token = match.group(0).replace(",", "")
+        try:
+            return cn2an.an2cn(token, "low")
+        except (ValueError, TypeError):
+            return match.group(0)
+
+    text = _YEAR.sub(year, text)
+    return _NUMBER.sub(number, text)
+
+
 def normalize_text(text: str) -> str:
     """Text that goes into both the cache key and the local TTS engine.
 
     The display model keeps the author's text. This function:
     - removes searchable footnote markers;
     - expands percentages/units/ranges/fractions and readable symbols;
+    - reads dates/numbers in Chinese instead of leaving digits to the engine;
     - turns em dashes and parentheses into spoken pauses;
     - removes editorial spaces inside Chinese words;
     - leaves the engine to skip quotes/book-title marks.
@@ -193,4 +226,5 @@ def normalize_text(text: str) -> str:
     text = _CLAUSE_AFTER_END.sub(r"\1", text)
     text = _DUPLICATE_COMMA.sub("，", text)
     text = _LEADING_CLAUSE_PUNCT.sub("", text)
+    text = _number_to_chinese(text)
     return _WHITESPACE.sub(" ", text).strip()

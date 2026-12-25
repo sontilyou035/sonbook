@@ -61,9 +61,18 @@ ZIPVOICE_SAMPLE_RATE = 24000
 ZIPVOICE_THREADS = 4
 ZIPVOICE_SPEED = 1.0
 ZIPVOICE_NUM_STEPS = 4
+ZIPVOICE_ENUMERATION_PAUSE_MS = 200
+ZIPVOICE_CUSTOM_LEXICON_NAME = "lexicon-sonbook-en.txt"
 ZIPVOICE_REFERENCE_DIR = "voice_refs/caiyu"
 ZIPVOICE_REFERENCE_AUDIO = "reference.wav"
 ZIPVOICE_REFERENCE_TEXT = "reference.txt"
+
+
+def split_enumeration_text(text: str) -> list[str]:
+    """Split ``、`` enumerations so ZipVoice can insert an audible pause."""
+
+    chunks = [part.strip() for part in text.split("、") if part.strip()]
+    return chunks or [text]
 
 
 class StubTtsProvider:
@@ -358,6 +367,14 @@ class ZipVoiceTtsProvider:
             reference_hash = hashlib.sha256(
                 reference_bytes + reference_text.encode("utf-8")
             ).hexdigest()
+            custom_lexicon = Path(__file__).with_name(
+                ZIPVOICE_CUSTOM_LEXICON_NAME
+            )
+            custom_lexicon_hash = (
+                hashlib.sha256(custom_lexicon.read_bytes()).hexdigest()
+                if custom_lexicon.is_file()
+                else ""
+            )
             self._reference_audio = reference_audio
             self._reference_sample_rate = reference_sample_rate
             self._reference_text = reference_text
@@ -369,20 +386,23 @@ class ZipVoiceTtsProvider:
                     "sample_rate": ZIPVOICE_SAMPLE_RATE,
                     "speed": self.speed,
                     "num_steps": self.num_steps,
+                    "enumeration_pause_ms": ZIPVOICE_ENUMERATION_PAUSE_MS,
+                    "custom_lexicon_sha256": custom_lexicon_hash,
                     "reference_sha256": reference_hash,
                     "precision": "fp32",
                 },
             )
+            lexicon_files = [
+                self.model_dir / "lexicon.txt",
+                self.model_dir / "lexicon-us-en.txt",
+            ]
+            if custom_lexicon.is_file():
+                lexicon_files.append(custom_lexicon)
             zipvoice = sherpa_onnx.OfflineTtsZipvoiceModelConfig(
                 tokens=str(self.model_dir / "tokens.txt"),
                 encoder=str(self.model_dir / "encoder.onnx"),
                 decoder=str(self.model_dir / "decoder.onnx"),
-                lexicon=",".join(
-                    [
-                        str(self.model_dir / "lexicon.txt"),
-                        str(self.model_dir / "lexicon-us-en.txt"),
-                    ]
-                ),
+                lexicon=",".join(str(path) for path in lexicon_files),
                 vocoder=str(self.model_dir / "vocos_24khz.onnx"),
             )
             config = sherpa_onnx.OfflineTtsConfig(
@@ -424,6 +444,47 @@ class ZipVoiceTtsProvider:
         if voice != self.voice:
             raise RuntimeError(f"不支持的音色：{voice}")
         import numpy as np
+
+        chunks = split_enumeration_text(text)
+        samples_parts: list[Any] = []
+        sample_rate = 0
+        for chunk in chunks:
+            generated = self._tts.generate(
+                text=chunk, config=self._generation_config(params)
+            )
+            samples = np.asarray(generated.samples, dtype=np.float32).reshape(-1)
+            if samples.size == 0:
+                continue
+            chunk_rate = int(generated.sample_rate)
+            if sample_rate and chunk_rate != sample_rate:
+                raise RuntimeError("本地 ZipVoice 分块返回了不一致的采样率")
+            sample_rate = chunk_rate
+            samples_parts.append(samples)
+        if not samples_parts:
+            raise RuntimeError("本地 ZipVoice 没有返回可播放的音频")
+        pause_ms = int(
+            params.get("enumeration_pause_ms", ZIPVOICE_ENUMERATION_PAUSE_MS)
+        )
+        if len(samples_parts) > 1 and pause_ms > 0:
+            pause = np.zeros(
+                round(sample_rate * pause_ms / 1000), dtype=np.float32
+            )
+            joined: list[Any] = []
+            for index, part in enumerate(samples_parts):
+                if index:
+                    joined.append(pause)
+                joined.append(part)
+            samples = np.concatenate(joined)
+        else:
+            samples = np.concatenate(samples_parts)
+        frame_count = len(samples)
+        duration_ms = round(frame_count * 1000 / sample_rate)
+        return TtsAudio(
+            audio=encode_wav(samples, sample_rate),
+            duration_ms=duration_ms,
+        )
+
+    def _generation_config(self, params: dict[str, Any]):
         import sherpa_onnx
 
         generation = sherpa_onnx.GenerationConfig()
@@ -435,17 +496,7 @@ class ZipVoiceTtsProvider:
         # ZipVoice ignores min_char_in_sentence (it uses its own sentence
         # splitter), but keeping the key makes experiments explicit.
         generation.extra = {"min_char_in_sentence": "30"}
-        generated = self._tts.generate(text=text, config=generation)
-        samples = generated.samples
-        sample_rate = int(generated.sample_rate)
-        frame_count = len(samples)
-        if frame_count <= 0:
-            raise RuntimeError("本地 ZipVoice 没有返回可播放的音频")
-        duration_ms = round(frame_count * 1000 / sample_rate)
-        return TtsAudio(
-            audio=encode_wav(samples, sample_rate),
-            duration_ms=duration_ms,
-        )
+        return generation
 
     def close(self) -> None:
         self._tts = None
