@@ -14,4 +14,4 @@
 3. ZipVoice 的英文词典缺少 `COVID`，导致 “long COVID” 只落下 “long”。provider 额外加载 [src/sonbook/lexicon-sonbook-en.txt](../../src/sonbook/lexicon-sonbook-en.txt)（`covid || kˈ o ʊ v ɪ d`）；词表哈希也进入 identity，改词表会使缓存失效。这个修复用自定义词典而不是把 COVID 拼成字母，保留英文单词读法。
 4. 因数字规整也会影响 Kokoro，两个 provider 都使用新的中文读数；标准试听书需重生成，主书继续暂停。
 
-代价/观察：数字在英文缩写中的读法也变成中文（SARS-CoV-2 的 2 读二，2MAD 的 2 读二），所有数字的读法不再交给引擎的 FST/英文词表。标准听书用本地 faster-whisper 验证，日期和温度能被识别出来，`long COVID` 也能按英文短语识别；`AI、long COVID` 在 “AI” 后检测到约 0.27 s 静音。英文小词表只补了 COVID；其他词典缺失的英文术语（如 Codex/DeepSeek 等）仍可能需要继续补。尚未对其他标点（逗号、分号）做强制停顿。
+代价/观察：数字在英文缩写中的读法也变成中文（SARS-CoV-2 的 2 读二，2MAD 的 2 读二），所有数字的读法不再交给引擎的 FST/英文词表。本地 faster-whisper 验证：日期和温度在标准书里能被识别；`AI、long COVID` 在 “AI” 后检测到约 0.2–0.4 s 静音。补上 COVID 词典后，直接样例能被识别为 “long COVID”，但 ASR 对英文短语的转写仍不稳定，最终读音需要听感确认。英文小词表只补了 COVID；其他词典缺失的英文术语（如 Codex/DeepSeek 等）仍可能需要继续补。尚未对其他标点（逗号、分号）做强制停顿。

@@ -453,8 +453,10 @@ Fixes:
   to the provider and its SHA-256 is part of the cache identity. This keeps
   “long COVID” as an English phrase instead of reading only “long”.
 - Local faster-whisper verification of the new samples: the date sample was
-  transcribed as “2025年12月25日…3.5摄氏度”; the AI sentence was recognized as
-  “今天 AI long COVID这样的词…” with a detected ~0.27 s gap after “AI”. Other
+  transcribed as “2025年12月25日…3.5摄氏度” in the standard book. A standalone
+  AI sentence sample was recognized as “今天 AI long COVID这样的词…” with a
+  detected ~0.27 s gap after “AI”; the standard-book ASR of that English phrase
+  varied with the take, so final pronunciation needs ear confirmation. Other
   punctuation marks still have no forced pause.
 
 Backend tests now cover the changed normalization expectations and the
