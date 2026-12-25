@@ -399,11 +399,12 @@ Noise investigation:
   reference text and the standard paragraph. The FP32 model was then stashed in
   `data/models/zipvoice-distill-fp32-zh-en-emilia/` and selected through
   `data/tts.json` (`{"provider": "zipvoice"}`); the app started with the clone
-  provider for testing.
+  provider for testing. The owner subsequently confirmed that FP32 reduced the
+  metallic texture enough to meet their requirements.
 - MOSS-TTS-Nano was not integrated: `torch==2.7.0` has no installable wheel in
   the current Intel Mac/Python 3.13 environment.
 - Known limits at this checkpoint: (a) ZipVoice output has little/no
   punctuation pause at speed 1.0, unlike the human reference; (b) the metallic
-  texture may persist in FP32 and needs ear confirmation; (c) the main book's
+  texture is reduced in FP32 and has been accepted by the owner; (c) the main book's
   background generation remains paused, and switching provider invalidates the
   old Kokoro cache for that book if it is later resumed.
