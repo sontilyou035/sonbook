@@ -182,7 +182,7 @@ def test_max_ms_packs_consecutive_sentences_into_one_accurate_block(
         for event in tts_calls(server.data_dir)
         if event["event"] == "synthesize"
     ]
-    assert synthesized == [sentence["text"] for sentence in sentences[:3]]
+    assert synthesized == ["这是第一句。", "这是第二句！", "他说：今天很好。"]
 
     again = _playback(client, book["id"], 0, max_ms=3300)
     assert again.status_code == 200, again.text
@@ -488,6 +488,34 @@ def test_bare_superscript_footnote_numbers_are_shown_but_not_synthesized(
     ]
     assert synthesized == ["裸上标之后的文字。"]
     assert all("2" not in text for text in synthesized)
+
+
+def test_punctuation_only_sentence_plays_a_short_silence(
+    client, upload, wait_for_import, server, tts_calls
+):
+    book, chapter = _ready_book(
+        client, upload, wait_for_import, filename="speech-edges.epub"
+    )
+    dash = _sentence(chapter, "——")
+
+    response = _playback(client, book["id"], dash["ordinal"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["timeline"] == [
+        {"sentenceOrdinal": dash["ordinal"], "startMs": 0, "endMs": 250}
+    ]
+    assert _probe_audio(_audio_fetch(client, body).content) == {
+        "duration_ms": 250,
+        "codec": "aac",
+        "sample_rate": 24000,
+        "channels": 1,
+    }
+
+    assert not any(
+        event["event"] == "synthesize"
+        and event["text"] in {"", "——", "……"}
+        for event in tts_calls(server.data_dir)
+    )
 
 
 def test_model_warms_once_and_every_sentence_uses_one_voice(

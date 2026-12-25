@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import pytest
+
+from sonbook.speech_text import has_speakable_text, normalize_text
+
+
+@pytest.mark.parametrize(
+    ("raw", "spoken"),
+    [
+        ("疗 愈的饮食，离不开健康的生活习惯。", "疗愈的饮食，离不开健康的生活习惯。"),
+        ("建议将摄取量从28%增加到48%。", "建议将摄取量从百分之28增加到百分之48。"),
+        ("气温只有3.5℃。", "气温只有3.5摄氏度。"),
+        (
+            "体重5kg，喝10ml水，吃100mg药。",
+            "体重5千克，喝10毫升水，吃100毫克药。",
+        ),
+        (
+            "1%~2%和2~3:1以及3/4。",
+            "百分之1到百分之2和2到3比1以及4分之3。",
+        ),
+        ("饮食脂肪→心脏病。", "饮食脂肪导致心脏病。"),
+        ("640mm×910mm。", "640毫米乘910毫米。"),
+        (
+            "把手机放远一点——这些改变很有效。",
+            "把手机放远一点，这些改变很有效。",
+        ),
+        (
+            "（这一点，很多医生都反复提醒过。）",
+            "这一点，很多医生都反复提醒过。",
+        ),
+        (
+            "把零食藏进柜子——这些改变，常常比反复告诫自己“要有意志力”更有效。",
+            "把零食藏进柜子，这些改变，常常比反复告诫自己要有意志力更有效。",
+        ),
+        (
+            "他说：“好……”——然后走了。",
+            "他说：好，然后走了。",
+        ),
+        ("他想了想……然后继续。", "他想了想，然后继续。"),
+        ("AI、long COVID 这样的词。", "AI、long COVID这样的词。"),
+        ("带脚注的句子[1]后续文字。", "带脚注的句子后续文字。"),
+        ("带脚注的句子［1］后续文字。", "带脚注的句子后续文字。"),
+        (
+            "《USDA饮食指南》提到 LDL、HDL 与 BMI。",
+            "U S D A饮食指南提到L D L、H D L与B M I。",
+        ),
+        ("mTOR 和 ATP 都很重要。", "m TOR和A T P都很重要。"),
+        ("2MAD和OMAD都是缩写。", "2MAD和O M A D都是缩写。"),
+        ("LED灯、低GI饮食和AB型。", "L E D灯、低G I饮食和A B型。"),
+        (
+            "IGF-1、SARS-CoV-2 与 CH3。",
+            "I G F-1、SARS C O V 2与C H 3。",
+        ),
+    ],
+)
+def test_normalize_text_expands_or_removes_unspoken_marks(raw: str, spoken: str) -> None:
+    assert normalize_text(raw) == spoken
+
+
+@pytest.mark.parametrize("raw", ["——", "……", "“”", "《》", "   "])
+def test_punctuation_only_text_has_nothing_to_speak(raw: str) -> None:
+    assert not has_speakable_text(normalize_text(raw))

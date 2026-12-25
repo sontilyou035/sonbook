@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .content import chapter_sentences, plan_sentence_pieces
+from .speech_text import has_speakable_text
 from .tts import (
     SynthesisCancelled,
     SynthesisError,
@@ -222,7 +223,7 @@ class GenerationService:
                 pieces = plan_sentence_pieces(text, split_long=index == 0)
                 for piece in pieces:
                     normalized = normalize_text(piece)
-                    if not normalized:
+                    if not normalized or not has_speakable_text(normalized):
                         continue
                     cache_key = segment_cache_key(
                         self.tts.identity, normalized

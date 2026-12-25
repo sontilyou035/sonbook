@@ -26,13 +26,16 @@ from .audio import (
     AAC_MEDIA_TYPE,
     AAC_SAMPLE_RATE,
     AudioProcessingError,
+    silent_wav,
     transcode_to_aac,
     wav_duration_ms,
 )
+from .speech_text import has_speakable_text, normalize_text
 
 logger = logging.getLogger("sonbook.tts")
 
 CACHE_KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
+SILENCE_DURATION_MS = 250
 
 
 class SynthesisError(Exception):
@@ -125,20 +128,6 @@ class TtsProvider(Protocol):
     def close(self) -> None: ...
 
 
-_WHITESPACE = re.compile(r"\s+")
-_FOOTNOTE_MARKER = re.compile(r"[\[［]\s*\d+\s*[\]］]")
-
-
-def normalize_text(text: str) -> str:
-    """Text that goes into both the cache key and the local TTS engine.
-
-    Footnote markers stay in the displayed sentence text but are not spoken.
-    """
-
-    without_markers = _FOOTNOTE_MARKER.sub("", text)
-    return _WHITESPACE.sub(" ", without_markers).strip()
-
-
 def segment_cache_key(identity: TtsIdentity, normalized_text: str) -> str:
     payload = {
         "engine": identity.engine,
@@ -218,9 +207,11 @@ class TtsService:
         should_cancel: Callable[[], bool] | None = None,
     ) -> SegmentAudio:
         normalized = normalize_text(text)
-        if not normalized:
-            raise SynthesisError("朗读失败：这一句没有可朗读的文字")
-        cache_key = segment_cache_key(self.identity, normalized)
+        speakable = has_speakable_text(normalized)
+        # Punctuation-only fragments (for example a decorative "——") are
+        # displayed but become a short silent segment instead of failing TTS.
+        cache_text = normalized if speakable else ""
+        cache_key = segment_cache_key(self.identity, cache_text)
         params_json = json.dumps(
             self.identity.params, ensure_ascii=False, sort_keys=True
         )
@@ -230,6 +221,8 @@ class TtsService:
         cached = self._ready_segment(cache_key)
         if cached is not None:
             return cached
+        if not speakable:
+            return self._synthesize_silence(normalized, cache_key, params_json)
 
         key_lock = (
             self.key_locks.for_key(cache_key)
@@ -255,6 +248,45 @@ class TtsService:
         finally:
             if key_lock is not None:
                 key_lock.release()
+
+    def _synthesize_silence(
+        self, normalized: str, cache_key: str, params_json: str
+    ) -> SegmentAudio:
+        try:
+            compressed = transcode_to_aac(
+                silent_wav(SILENCE_DURATION_MS, AAC_SAMPLE_RATE)
+            )
+        except AudioProcessingError as exc:
+            message = f"静音片段生成失败：{exc}"
+            logger.exception(
+                "AAC encoding failed for silent cache key %s", cache_key
+            )
+            self._record_failure(cache_key, normalized, params_json, message)
+            raise SynthesisError(f"朗读失败：{message}") from exc
+
+        relative_path = Path("audio") / cache_key[:2] / f"{cache_key}.m4a"
+        target = self.data_dir / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f"{target.name}.{threading.get_ident()}.tmp")
+        temporary.write_bytes(compressed)
+        temporary.replace(target)
+
+        self.store.mark_segment_ready(
+            cache_key=cache_key,
+            engine=self.identity.engine,
+            model=self.identity.model,
+            voice=self.identity.voice,
+            params_json=params_json,
+            text=normalized,
+            audio_path=relative_path.as_posix(),
+            media_type=AAC_MEDIA_TYPE,
+            duration_ms=SILENCE_DURATION_MS,
+        )
+        return SegmentAudio(
+            cache_key=cache_key,
+            path=target,
+            duration_ms=SILENCE_DURATION_MS,
+        )
 
     def _acquire(
         self,

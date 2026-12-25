@@ -327,6 +327,26 @@ def main() -> None:
             }
         ],
     )
+    build_epub(
+        FIXTURE_DIR / "speech-edges.epub",
+        title="语音边界之书",
+        author="语音作者",
+        uid="sonbook-speech-edges",
+        chapters=[
+            {
+                "title": "语音边界",
+                "paragraphs": [
+                    "——",
+                    "建议将摄取量从28%增加到48%。",
+                    "气温只有3.5℃。",
+                    "体重5kg，喝10ml水，吃100mg药。",
+                    "把手机放远一点——这些改变很有效。",
+                    "（这一点，很多医生都反复提醒过。）",
+                    "他说：“今天很好。”",
+                ],
+            }
+        ],
+    )
     (FIXTURE_DIR / "damaged.epub").write_bytes(b"this is definitely not an epub archive")
     (FIXTURE_DIR / "notes.txt").write_text("这个文件不是 EPUB。\n", encoding="utf-8")
 

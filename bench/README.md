@@ -234,4 +234,92 @@ done
 
 Machine-readable timing data is in `bench/results/*.json`; raw sherpa-onnx stderr logs (including OOV warnings) are in `bench/logs/`; input texts are in `bench/text/`; the benchmark scripts are `bench/scripts/bench_tts.py` and `bench/scripts/bench_say.py`.
 
-Nothing outside `bench/` (including `docs/architecture.md`) was modified. Model archives were deleted after extraction; re-download commands are above.
+The original benchmark run modified nothing outside `bench/` (including `docs/architecture.md`); the 2026-12-25 optimization section below is the later exception. Model archives were deleted after extraction; re-download commands are above.
+
+## Standard passage and naturalness optimization (2026-12-25)
+
+The owner asked for a standard Chinese passage to A/B the reading voice, and for
+less stiff phrasing / fewer bad sentence breaks.
+
+- Standard text: [`docs/voice-standard-zh.txt`](../docs/voice-standard-zh.txt)
+  (five paragraphs, about 104 s at speed 1.0). It contains dialogue, quotes,
+  an em dash, parentheses, a date, `℃`, English words, and a final parenthetical
+  sentence.
+- A matching EPUB for testing inside the app: [`docs/voice-standard.epub`](../docs/voice-standard.epub).
+- Comparison script: [`scripts/voice_standard.py`](scripts/voice_standard.py)
+  (`kokoro`, `variants`, `zipvoice`, or `all`).
+- The local audition page is `samples/voice-standard/index.html`; audio files
+  are local/ignored as before.
+
+### Text problems fixed in the app
+
+Kokoro's lexicon silently skipped `%`, `℃`, `kg`/`ml`/`mg`, and the book's
+`——` characters. The reader's EPUB also inserted spaces inside Chinese words
+(for example `疗 愈`). Both were TTS-layer issues rather than punctuation the
+author wrote.
+
+`src/sonbook/speech_text.py` now expands `%` to “百分之…”, `℃` to “摄氏度”,
+ranges/ratios/fractions and common units to spoken forms, maps `→`/`×` and
+converts em dashes and full-width parentheses to pauses. It removes unspoken
+quotes/book-title marks and spaces between Chinese characters, while keeping
+English word spacing. A punctuation-only sentence such as `——` becomes a
+250 ms cached silent segment instead of failing the whole-book job.
+
+It also spells out English abbreviations that Kokoro's lexicon lacks. The
+book's missing uppercase tokens included `USDA` (29×), `mTOR` (28×), `ATP`
+(15×), `LDL` (11×), `DNA` (9×), `OMAD` (8×), `HDL`, `IGF-1`, `MCT`, `NSAIDs`,
+`VLDL`, `BMI`, `TMAO`, `HHS`, `BBC`, `MRI`, `IBD`, `FMT`, `NBA`, `IU`, `NADH`,
+`OCCAM`, `PMS`, `CIP`, `ISBN`, `CH3`, `SARS-CoV-2` and others. They are now
+spoken as letter names (`U S D A`, `L D L`, …), while lexicon-supported words
+and intentional wordplay (`AI`, `COVID`, `SARS`, `MAD`, `SAD`, `TOR`, `OK`)
+are left unchanged. `mTOR` is rendered `m TOR` (the lexicon has `tor`), and the
+`LED`/`GI`/`AB` acronyms get explicit spoken forms. This is a curated table for
+the known health-book vocabulary, not a generic all-caps splitter; new acronyms
+need adding if they are silently skipped.
+
+### What controls Kokoro's internal breaks
+
+With one sentence per call, Kokoro still splits internally at punctuation:
+
+1. split after every `, . ! ? ; :`;
+2. merge short pieces until at least `min_words_in_sentence` (default 5);
+3. split a piece longer than `max_words_in_sentence` (default 20).
+
+The callback fires once per resulting internal chunk; it is not a word or
+sentence timestamp for the caller. Passing a whole paragraph therefore does
+**not** automatically preserve cross-sentence context unless the merge rule
+combines those sentences into one chunk.
+
+`GenerationConfig.extra` controls these two values. Important Python binding
+quirk: assign a fresh dict (`gen.extra = {"min_words_in_sentence": "...", ...}`);
+`gen.extra["key"] = value` silently leaves `extra` empty. Setting both values
+to 1000 merges a typical long sentence into one internal chunk; a per-sentence
+call can then still produce sentence-accurate highlight.
+
+Measured on the standard passage (all with the new text normalization and the
+script's per-sentence/per-paragraph 150 ms/300 ms pauses):
+
+| Sample | Internal split | Audio |
+|---|---|---|
+| `kokoro_zf001_sentence_150ms` | default 5/20 | 107.5 s |
+| `kokoro_zf001_sentence_balanced` | 20/200 | 93.5 s |
+| `kokoro_zf001_sentence_coherent` | 1000/1000 | 87.2 s |
+| `kokoro_zf001_paragraph_coherent` | 1000/1000, paragraph input | 77.3 s |
+
+The reduction is mostly chunk-boundary pause. This is an ear decision: coherent
+may sound smoother, or too rushed. The app currently keeps the default 5/20,
+per-sentence synthesis; the samples are offered as candidates.
+
+### First-sentence split
+
+The app splits a chapter's first long sentence at its first comma for fast
+start. On the real chapter-3 first sentence, two separate calls and one whole
+call both produced 11.7 s of audio. The forced split does not appear to be the
+main cause of flatness; it is still offered as an A/B in the audition page.
+
+### ZipVoice rerun
+
+On the same machine, the ZipVoice paragraph run produced 95.1 s of audio in
+about 10 minutes (measured per-paragraph RTF 3.1–8.9). It is not a candidate for
+the default realtime path; it could only be an optional, slow, background
+pre-generation engine.
