@@ -449,12 +449,13 @@ Fixes:
   pieces separately, and inserts 200 ms of silence between them. The pause
   value participates in the provider identity/cache key.
 - The ZipVoice English lexicon also lacked `COVID`; a small tracked supplement
-  (`src/sonbook/lexicon-sonbook-en.txt`, `covid || kˈ oʊ v ɪ d`) is now passed
+  (`src/sonbook/lexicon-sonbook-en.txt`, `covid || kˈ o ʊ v ɪ d`) is now passed
   to the provider and its SHA-256 is part of the cache identity. This keeps
   “long COVID” as an English phrase instead of reading only “long”.
 - Local faster-whisper verification of the new samples: the date sample was
-  transcribed as “2025年12月25日…3.5摄氏度”; the AI sentence had a detected
-  ~0.19 s gap after “AI”. Other punctuation marks still have no forced pause.
+  transcribed as “2025年12月25日…3.5摄氏度”; the AI sentence was recognized as
+  “今天 AI long COVID这样的词…” with a detected ~0.27 s gap after “AI”. Other
+  punctuation marks still have no forced pause.
 
 Backend tests now cover the changed normalization expectations and the
 `、` split helper; the standard book was regenerated. The main book was still
