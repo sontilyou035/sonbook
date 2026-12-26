@@ -439,22 +439,6 @@ export function ReaderPage() {
             >
               {player.isPlaying ? '暂停' : '播放'}
             </button>
-            <button
-              type="button"
-              className="dock-button"
-              onClick={player.skipPrevious}
-              disabled={!player.canSkipPrevious}
-            >
-              上一句
-            </button>
-            <button
-              type="button"
-              className="dock-button"
-              onClick={player.skipNext}
-              disabled={!player.canSkipNext}
-            >
-              下一句
-            </button>
           </div>
           <div className="dock-group">
             <button

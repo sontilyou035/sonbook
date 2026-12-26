@@ -28,7 +28,7 @@ test('阅读页目录可以选择章节，上一章/下一章遵守首末章边�
   ).toBeVisible()
 })
 
-test('阅读控制在右下侧工具栏，章尾可以直接进入下一章', async ({
+test('阅读控制贴近正文栏的右侧工具栏，章尾可以直接进入下一章', async ({
   app,
   page,
 }) => {
@@ -44,10 +44,10 @@ test('阅读控制在右下侧工具栏，章尾可以直接进入下一章', as
   ).toBeVisible()
   await expect(
     dock.getByRole('button', { name: '上一句', exact: true }),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(
     dock.getByRole('button', { name: '下一句', exact: true }),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(
     dock.getByRole('button', { name: '目录', exact: true }),
   ).toBeVisible()
@@ -57,6 +57,13 @@ test('阅读控制在右下侧工具栏，章尾可以直接进入下一章', as
   await expect(dock.getByLabel('字号')).toBeVisible()
   await expect(dock.getByLabel('主题')).toBeVisible()
   await expect(dock.getByLabel('语速')).toBeVisible()
+
+  const bodyBox = await page.locator('.chapter-body').boundingBox()
+  const dockBox = await dock.boundingBox()
+  expect(bodyBox).not.toBeNull()
+  expect(dockBox).not.toBeNull()
+  expect(dockBox!.x).toBeGreaterThan(bodyBox!.x + bodyBox!.width)
+  expect(dockBox!.x - (bodyBox!.x + bodyBox!.width)).toBeLessThan(40)
 
   const bottomNext = page.locator('.chapter-next-link')
   await expect(bottomNext).toContainText('下一章')

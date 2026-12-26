@@ -474,7 +474,10 @@ select {
 
 .reader-dock {
   position: fixed;
-  right: 16px;
+  right: max(
+    8px,
+    calc((100vw - min(760px, calc(100vw - 48px))) / 2 - 108px)
+  );
   bottom: 20px;
   z-index: 20;
   display: flex;

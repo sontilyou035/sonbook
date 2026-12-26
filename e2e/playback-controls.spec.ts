@@ -57,55 +57,6 @@ function readingTime(page: Page) {
   )
 }
 
-test('上一句/下一句把播放移动到相邻句子并保持跟读高亮', async ({
-  app,
-  page,
-}) => {
-  await openBook(page, app, 'toc-grouped.epub', '目录分组之书')
-  const first = sentence(page, '第一章第一段。')
-  const second = sentence(page, '第一章第二段。')
-  const heading = sentence(page, '第一章节外小节')
-  const third = sentence(page, '续篇内容。')
-  const previous = page.getByRole('button', { name: '上一句', exact: true })
-  const next = page.getByRole('button', { name: '下一句', exact: true })
-
-  await expect(
-    page.getByRole('button', { name: '播放', exact: true }),
-  ).toBeVisible()
-  await expect(previous).toBeDisabled()
-  await expect(next).toBeDisabled()
-
-  await page.getByRole('button', { name: '播放', exact: true }).click()
-  await expect(first).toHaveAttribute('data-reading', 'true')
-  await expect(previous).toBeDisabled()
-  await expect(next).toBeEnabled()
-
-  await next.click()
-  await expect(second).toHaveAttribute('data-reading', 'true')
-  await expect(first).not.toHaveAttribute('data-reading', 'true')
-  await expect(previous).toBeEnabled()
-  await expect(next).toBeEnabled()
-  await expect.poll(() => paused(page)).toBe(false)
-  await expect.poll(() => currentTime(page)).toBeGreaterThan(0.05)
-
-  await previous.click()
-  await expect(first).toHaveAttribute('data-reading', 'true')
-  await expect(second).not.toHaveAttribute('data-reading', 'true')
-  await expect(previous).toBeDisabled()
-
-  await next.click()
-  await expect(second).toHaveAttribute('data-reading', 'true')
-  await next.click()
-  await expect(heading).toHaveAttribute('data-reading', 'true')
-  await expect(second).not.toHaveAttribute('data-reading', 'true')
-  await expect(next).toBeEnabled()
-  await next.click()
-  await expect(third).toHaveAttribute('data-reading', 'true')
-  await expect(heading).not.toHaveAttribute('data-reading', 'true')
-  await expect(next).toBeDisabled()
-  await expect.poll(() => paused(page)).toBe(false)
-})
-
 test('语速可调，播放中改变语速时跟读高亮仍准确', async ({ app, page }) => {
   await openBook(page, app, 'toc-grouped.epub', '目录分组之书')
   const first = sentence(page, '第一章第一段。')
