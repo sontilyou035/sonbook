@@ -261,6 +261,15 @@ export function ReaderPage() {
   }, [bookId, ordinal, chapter])
 
   useEffect(() => {
+    if (!tocOpen) {
+      return
+    }
+    document
+      .getElementById('chapter-toc')
+      ?.scrollIntoView({ block: 'start' })
+  }, [tocOpen])
+
+  useEffect(() => {
     if (!bookId) {
       setError('缺少书籍编号')
       setLoading(false)
@@ -327,10 +336,14 @@ export function ReaderPage() {
     if (!bookId) {
       return
     }
+    prepareChapterNavigation()
+    navigate(`/books/${bookId}/chapters/${nextOrdinal}`)
+  }
+
+  function prepareChapterNavigation() {
     setTocOpen(false)
     continueFromRef.current = null
     setContinueChapter(null)
-    navigate(`/books/${bookId}/chapters/${nextOrdinal}`)
   }
 
   const chapterCount = chapters?.length ?? 0
@@ -342,6 +355,11 @@ export function ReaderPage() {
   const currentSentenceOrdinal = player.position?.sentenceOrdinal ?? 0
   const previousOrdinal = ordinal > 0 ? ordinal - 1 : null
   const nextOrdinal = ordinal + 1 < chapterCount ? ordinal + 1 : null
+  const nextChapterTitle =
+    nextOrdinal !== null
+      ? (chapters?.find((summary) => summary.ordinal === nextOrdinal)?.title ??
+        null)
+      : null
   const generationButtonAction = generation
     ? generationAction(generation)
     : null
@@ -381,102 +399,6 @@ export function ReaderPage() {
             </p>
           ) : null}
         </div>
-        <div className="reader-toolbar">
-          {chapter ? (
-            <>
-              <button
-                type="button"
-                className="toolbar-button"
-                onClick={player.togglePlay}
-                aria-label={player.isPlaying ? '暂停' : '播放'}
-              >
-                {player.isPlaying ? '暂停' : '播放'}
-              </button>
-              <button
-                type="button"
-                className="toolbar-button"
-                onClick={player.skipPrevious}
-                disabled={!player.canSkipPrevious}
-              >
-                上一句
-              </button>
-              <button
-                type="button"
-                className="toolbar-button"
-                onClick={player.skipNext}
-                disabled={!player.canSkipNext}
-              >
-                下一句
-              </button>
-            </>
-          ) : null}
-          <button
-            type="button"
-            className="toolbar-button"
-            onClick={() => setTocOpen((open) => !open)}
-            aria-expanded={tocOpen}
-            aria-controls="chapter-toc"
-          >
-            目录
-          </button>
-          {previousOrdinal !== null ? (
-            <button
-              type="button"
-              className="toolbar-button"
-              onClick={() => openChapter(previousOrdinal)}
-            >
-              上一章
-            </button>
-          ) : null}
-          {nextOrdinal !== null ? (
-            <button
-              type="button"
-              className="toolbar-button"
-              onClick={() => openChapter(nextOrdinal)}
-            >
-              下一章
-            </button>
-          ) : null}
-          <label className="preference-control">
-            <span>字号</span>
-            <select
-              aria-label="字号"
-              value={fontSize}
-              onChange={(event) => setFontSize(event.target.value as FontSize)}
-            >
-              <option value="small">小</option>
-              <option value="medium">标准</option>
-              <option value="large">大</option>
-            </select>
-          </label>
-          <label className="preference-control">
-            <span>主题</span>
-            <select
-              aria-label="主题"
-              value={theme}
-              onChange={(event) => setTheme(event.target.value as Theme)}
-            >
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
-          </label>
-          <label className="preference-control">
-            <span>语速</span>
-            <select
-              aria-label="语速"
-              value={playbackRate}
-              onChange={(event) =>
-                setPlaybackRate(Number(event.target.value) as PlaybackRate)
-              }
-            >
-              {PLAYBACK_RATES.map((rate) => (
-                <option key={rate} value={String(rate)}>
-                  {rate}×
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
         {generation ? (
           <div className="reader-generation">
             <span
@@ -506,6 +428,109 @@ export function ReaderPage() {
         ) : null}
       </header>
 
+      {chapter ? (
+        <aside className="reader-dock" aria-label="阅读工具栏">
+          <div className="dock-group">
+            <button
+              type="button"
+              className="dock-button dock-play"
+              onClick={player.togglePlay}
+              aria-label={player.isPlaying ? '暂停' : '播放'}
+            >
+              {player.isPlaying ? '暂停' : '播放'}
+            </button>
+            <button
+              type="button"
+              className="dock-button"
+              onClick={player.skipPrevious}
+              disabled={!player.canSkipPrevious}
+            >
+              上一句
+            </button>
+            <button
+              type="button"
+              className="dock-button"
+              onClick={player.skipNext}
+              disabled={!player.canSkipNext}
+            >
+              下一句
+            </button>
+          </div>
+          <div className="dock-group">
+            <button
+              type="button"
+              className="dock-button"
+              onClick={() => setTocOpen((open) => !open)}
+              aria-expanded={tocOpen}
+              aria-controls="chapter-toc"
+            >
+              目录
+            </button>
+            {previousOrdinal !== null ? (
+              <button
+                type="button"
+                className="dock-button"
+                onClick={() => openChapter(previousOrdinal)}
+              >
+                上一章
+              </button>
+            ) : null}
+            {nextOrdinal !== null ? (
+              <button
+                type="button"
+                className="dock-button"
+                onClick={() => openChapter(nextOrdinal)}
+              >
+                下一章
+              </button>
+            ) : null}
+          </div>
+          <div className="dock-group dock-settings">
+            <label className="dock-setting">
+              <span>字号</span>
+              <select
+                aria-label="字号"
+                value={fontSize}
+                onChange={(event) =>
+                  setFontSize(event.target.value as FontSize)
+                }
+              >
+                <option value="small">小</option>
+                <option value="medium">标准</option>
+                <option value="large">大</option>
+              </select>
+            </label>
+            <label className="dock-setting">
+              <span>主题</span>
+              <select
+                aria-label="主题"
+                value={theme}
+                onChange={(event) => setTheme(event.target.value as Theme)}
+              >
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+            <label className="dock-setting">
+              <span>语速</span>
+              <select
+                aria-label="语速"
+                value={playbackRate}
+                onChange={(event) =>
+                  setPlaybackRate(Number(event.target.value) as PlaybackRate)
+                }
+              >
+                {PLAYBACK_RATES.map((rate) => (
+                  <option key={rate} value={String(rate)}>
+                    {rate}×
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </aside>
+      ) : null}
+
       {tocOpen ? (
         <nav id="chapter-toc" className="toc-panel" aria-label="目录">
           <h2 className="toc-heading">目录</h2>
@@ -517,11 +542,7 @@ export function ReaderPage() {
                     to={`/books/${bookId}/chapters/${summary.ordinal}`}
                     className="toc-link"
                     aria-current={summary.ordinal === ordinal ? 'page' : undefined}
-                    onClick={() => {
-                      continueFromRef.current = null
-                      setContinueChapter(null)
-                      setTocOpen(false)
-                    }}
+                    onClick={prepareChapterNavigation}
                   >
                     {summary.title}
                   </Link>
@@ -559,6 +580,20 @@ export function ReaderPage() {
           <div className="chapter-body">
             {renderChapterBody(chapter, playback)}
           </div>
+          {nextOrdinal !== null ? (
+            <nav className="chapter-next" aria-label="下一章">
+              <Link
+                to={`/books/${bookId}/chapters/${nextOrdinal}`}
+                className="chapter-next-link"
+                onClick={prepareChapterNavigation}
+              >
+                <span className="chapter-next-label">下一章</span>
+                <span className="chapter-next-title">
+                  {nextChapterTitle ?? '继续阅读'}
+                </span>
+              </Link>
+            </nav>
+          ) : null}
         </article>
       ) : null}
       <audio

@@ -28,6 +28,44 @@ test('阅读页目录可以选择章节，上一章/下一章遵守首末章边�
   ).toBeVisible()
 })
 
+test('阅读控制在右下侧工具栏，章尾可以直接进入下一章', async ({
+  app,
+  page,
+}) => {
+  await uploadAndOpen(page, app, 'toc-grouped.epub', '目录分组之书')
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第一章 开篇' }),
+  ).toBeVisible()
+
+  const dock = page.getByRole('complementary', { name: '阅读工具栏' })
+  await expect(dock).toBeVisible()
+  await expect(
+    dock.getByRole('button', { name: '播放', exact: true }),
+  ).toBeVisible()
+  await expect(
+    dock.getByRole('button', { name: '上一句', exact: true }),
+  ).toBeVisible()
+  await expect(
+    dock.getByRole('button', { name: '下一句', exact: true }),
+  ).toBeVisible()
+  await expect(
+    dock.getByRole('button', { name: '目录', exact: true }),
+  ).toBeVisible()
+  await expect(
+    dock.getByRole('button', { name: '下一章', exact: true }),
+  ).toBeVisible()
+  await expect(dock.getByLabel('字号')).toBeVisible()
+  await expect(dock.getByLabel('主题')).toBeVisible()
+  await expect(dock.getByLabel('语速')).toBeVisible()
+
+  const bottomNext = page.locator('.chapter-next-link')
+  await expect(bottomNext).toContainText('下一章')
+  await bottomNext.click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: '第二章 收尾' }),
+  ).toBeVisible()
+})
+
 test('正文插图显示，脚注文字保留且脚注链接不跳转', async ({ app, page }) => {
   await uploadAndOpen(page, app, 'illustrated.epub', '图文之书')
   await expect(
