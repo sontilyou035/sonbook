@@ -766,6 +766,29 @@ select {
   color: var(--accent-strong);
 }
 
+.animation-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.animation-fullscreen {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 9px 13px;
+}
+
+.animation-fullscreen:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
 .animation-dialog-body {
   min-height: 260px;
   overflow: auto;
@@ -793,6 +816,23 @@ select {
 
 .animation-state-hint {
   font-size: 0.85rem;
+}
+
+.animation-dialog:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.animation-dialog:fullscreen .animation-dialog-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.animation-dialog:fullscreen .animation-frame {
+  height: 100%;
 }
 
 .chapter-paragraph {

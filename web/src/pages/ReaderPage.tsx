@@ -175,8 +175,10 @@ export function ReaderPage() {
   const [animationHtml, setAnimationHtml] = useState<string | null>(null)
   const [animationLoading, setAnimationLoading] = useState(false)
   const [animationError, setAnimationError] = useState<string | null>(null)
+  const [animationFullscreen, setAnimationFullscreen] = useState(false)
   const animationRequestRef = useRef(0)
   const animationCloseRef = useRef<HTMLButtonElement>(null)
+  const animationDialogRef = useRef<HTMLElement>(null)
   const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const [theme, setTheme] = useState<Theme>(() => readTheme())
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(() =>
@@ -281,7 +283,7 @@ export function ReaderPage() {
       return
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.fullscreenElement) {
         closeAnimation()
       }
     }
@@ -294,6 +296,18 @@ export function ReaderPage() {
       document.body.style.overflow = previousOverflow
     }
   }, [animationOpen])
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setAnimationFullscreen(
+        document.fullscreenElement === animationDialogRef.current,
+      )
+    }
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen)
+    }
+  }, [])
 
   useEffect(() => {
     if (!bookId) {
@@ -405,10 +419,30 @@ export function ReaderPage() {
 
   function closeAnimation() {
     animationRequestRef.current += 1
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()
+    }
     setAnimationOpen(false)
     setAnimationLoading(false)
     setAnimationHtml(null)
     setAnimationError(null)
+    setAnimationFullscreen(false)
+  }
+
+  async function toggleAnimationFullscreen() {
+    const dialog = animationDialogRef.current
+    if (!dialog) {
+      return
+    }
+    try {
+      if (document.fullscreenElement === dialog) {
+        await document.exitFullscreen()
+      } else {
+        await dialog.requestFullscreen()
+      }
+    } catch {
+      // Some browsers disallow fullscreen; the animation still plays inline.
+    }
   }
 
   const chapterCount = chapters?.length ?? 0
@@ -685,21 +719,31 @@ export function ReaderPage() {
             role="dialog"
             aria-modal="true"
             aria-label="章节动画"
+            ref={animationDialogRef}
           >
             <header className="animation-dialog-header">
               <div>
                 <p className="eyebrow">章节动画</p>
                 <h2>{chapter?.title ?? '动画'}</h2>
               </div>
-              <button
-                type="button"
-                ref={animationCloseRef}
-                className="animation-close"
-                onClick={closeAnimation}
-                aria-label="关闭动画"
-              >
-                ×
-              </button>
+              <div className="animation-dialog-actions">
+                <button
+                  type="button"
+                  className="animation-fullscreen"
+                  onClick={() => void toggleAnimationFullscreen()}
+                >
+                  {animationFullscreen ? '退出全屏' : '全屏'}
+                </button>
+                <button
+                  type="button"
+                  ref={animationCloseRef}
+                  className="animation-close"
+                  onClick={closeAnimation}
+                  aria-label="关闭动画"
+                >
+                  ×
+                </button>
+              </div>
             </header>
             <div className="animation-dialog-body">
               {animationLoading ? (
