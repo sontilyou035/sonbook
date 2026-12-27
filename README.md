@@ -156,6 +156,7 @@ playwright.config.ts
 - `GET /api/books/{id}/images/{name}`
 - `GET /api/books/{id}/chapters`
 - `GET /api/books/{id}/chapters/{ordinal}`
+- `GET /api/books/{id}/chapters/{ordinal}/animation`：返回该章预置的 HTML 动画（`text/html`）；没有则 404。动画文件位于 `data/animations/<bookId>/<chapterOrdinal>.html`，阅读页通过沙箱 iframe 展示
 - `GET /api/books/{id}/chapters/{ordinal}/playback?from={sentenceOrdinal}&maxMs={n}&offsetMs={n}&priority={user|prefetch|background}`：按需合成（或复用缓存）播放块并返回 `audioUrl`、块内 `timeline`（`sentenceOrdinal`、块内 `startMs`/`endMs`，相邻分段之间有 150ms 静音）、`next`（`sentenceOrdinal` + 句内 `offsetMs`）、`chapterEnd` 和 `nextChapterOrdinal`。省略 `maxMs` 时只返回第一小块（目标句，或章节首句在逗号处切开后的第一段）；传 `maxMs` 时从该位置起按句打包连续分段，直到下一句会超过 `maxMs` 为止（至少包含目标句，静音计入 `maxMs`）。`offsetMs` 用于从同一句的句内位置继续（例如长句切开后的后半段），由服务端裁剪已听部分，默认 0。`priority` 决定需要合成时的排队优先级，默认 `user`（用户点句/跳句）；客户端下一块预取使用 `prefetch`，后台队列内部使用 `background`。
 - `GET /api/books/{id}/progress`：读取保存的听书位置，返回章节、句子、句内毫秒、章节标题和更新时间
 - `PUT /api/books/{id}/progress`：保存 `{chapterOrdinal, sentenceOrdinal, offsetMs}`；书、章或句不存在时返回 404，非法数值返回 422

@@ -11,6 +11,7 @@ import {
   describeError,
   getBook,
   getChapter,
+  getChapterAnimation,
   getProgress,
   listChapters,
   saveChapterView,
@@ -170,6 +171,12 @@ export function ReaderPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tocOpen, setTocOpen] = useState(false)
+  const [animationOpen, setAnimationOpen] = useState(false)
+  const [animationHtml, setAnimationHtml] = useState<string | null>(null)
+  const [animationLoading, setAnimationLoading] = useState(false)
+  const [animationError, setAnimationError] = useState<string | null>(null)
+  const animationRequestRef = useRef(0)
+  const animationCloseRef = useRef<HTMLButtonElement>(null)
   const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const [theme, setTheme] = useState<Theme>(() => readTheme())
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(() =>
@@ -270,6 +277,25 @@ export function ReaderPage() {
   }, [tocOpen])
 
   useEffect(() => {
+    if (!animationOpen) {
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeAnimation()
+      }
+    }
+    const previousOverflow = document.body.style.overflow
+    window.addEventListener('keydown', handleKeyDown)
+    document.body.style.overflow = 'hidden'
+    animationCloseRef.current?.focus()
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      document.body.style.overflow = previousOverflow
+    }
+  }, [animationOpen])
+
+  useEffect(() => {
     if (!bookId) {
       setError('缺少书籍编号')
       setLoading(false)
@@ -344,6 +370,45 @@ export function ReaderPage() {
     setTocOpen(false)
     continueFromRef.current = null
     setContinueChapter(null)
+  }
+
+  async function openAnimation() {
+    if (!bookId) {
+      return
+    }
+    const requestId = animationRequestRef.current + 1
+    animationRequestRef.current = requestId
+    setAnimationOpen(true)
+    setAnimationLoading(true)
+    setAnimationError(null)
+    setAnimationHtml(null)
+    try {
+      const html = await getChapterAnimation(bookId, ordinal)
+      if (requestId !== animationRequestRef.current) {
+        return
+      }
+      if (html === null) {
+        setAnimationError('这一章还没有动画。')
+      } else {
+        setAnimationHtml(html)
+      }
+    } catch (caught: unknown) {
+      if (requestId === animationRequestRef.current) {
+        setAnimationError(describeError(caught))
+      }
+    } finally {
+      if (requestId === animationRequestRef.current) {
+        setAnimationLoading(false)
+      }
+    }
+  }
+
+  function closeAnimation() {
+    animationRequestRef.current += 1
+    setAnimationOpen(false)
+    setAnimationLoading(false)
+    setAnimationHtml(null)
+    setAnimationError(null)
   }
 
   const chapterCount = chapters?.length ?? 0
@@ -449,6 +514,13 @@ export function ReaderPage() {
               aria-controls="chapter-toc"
             >
               目录
+            </button>
+            <button
+              type="button"
+              className="dock-button dock-animation"
+              onClick={() => void openAnimation()}
+            >
+              动画
             </button>
             {previousOrdinal !== null ? (
               <button
@@ -597,6 +669,61 @@ export function ReaderPage() {
         >
           回到朗读处
         </button>
+      ) : null}
+      {animationOpen ? (
+        <div
+          className="animation-overlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeAnimation()
+            }
+          }}
+        >
+          <section
+            className="animation-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="章节动画"
+          >
+            <header className="animation-dialog-header">
+              <div>
+                <p className="eyebrow">章节动画</p>
+                <h2>{chapter?.title ?? '动画'}</h2>
+              </div>
+              <button
+                type="button"
+                ref={animationCloseRef}
+                className="animation-close"
+                onClick={closeAnimation}
+                aria-label="关闭动画"
+              >
+                ×
+              </button>
+            </header>
+            <div className="animation-dialog-body">
+              {animationLoading ? (
+                <p className="animation-state" role="status">
+                  正在打开动画…
+                </p>
+              ) : animationError ? (
+                <div className="animation-state" role="status">
+                  <p>{animationError}</p>
+                  <p className="animation-state-hint">
+                    目前只有部分章节已有动画；可以先用《05 胰岛素阻抗》体验示例。
+                  </p>
+                </div>
+              ) : animationHtml ? (
+                <iframe
+                  title={`${chapter?.title ?? '章节'} · 动画`}
+                  className="animation-frame"
+                  sandbox="allow-scripts"
+                  srcDoc={animationHtml}
+                />
+              ) : null}
+            </div>
+          </section>
+        </div>
       ) : null}
     </main>
   )

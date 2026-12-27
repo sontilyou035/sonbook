@@ -118,6 +118,26 @@ export async function getChapter(
   )
 }
 
+export async function getChapterAnimation(
+  bookId: string,
+  ordinal: number,
+): Promise<string | null> {
+  const response = await fetch(
+    `/api/books/${encodeURIComponent(bookId)}/chapters/${ordinal}/animation`,
+    {
+      headers: { Accept: 'text/html' },
+      cache: 'no-store',
+    },
+  )
+  if (response.status === 404) {
+    return null
+  }
+  if (!response.ok) {
+    return fail(response)
+  }
+  return response.text()
+}
+
 export async function getPlayback(
   bookId: string,
   chapterOrdinal: number,

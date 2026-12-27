@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -334,6 +334,24 @@ def get_chapter(request: Request, book_id: str, ordinal: int) -> dict:
         "paragraphs": content.get("paragraphs", []),
         "blocks": _chapter_blocks(content, book_id),
     }
+
+
+@router.get("/books/{book_id}/chapters/{ordinal}/animation")
+def get_chapter_animation(
+    request: Request, book_id: str, ordinal: int
+) -> HTMLResponse:
+    store = _store(request)
+    book = _get_book_or_404(store, book_id)
+    _read_chapter(request, store, book, ordinal)
+    animation_path = (
+        request.app.state.data_dir / "animations" / book_id / f"{ordinal}.html"
+    )
+    if not animation_path.is_file():
+        raise HTTPException(status_code=404, detail="这一章还没有动画")
+    return HTMLResponse(
+        content=animation_path.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _read_chapter(

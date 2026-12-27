@@ -65,3 +65,30 @@ def test_chapter_content_is_organized_as_paragraphs_and_sentences(
 
     assert client.get(f"/api/books/{book_id}/chapters/0").json() == chapter
     assert client.get(f"/api/books/{book_id}/chapters/99").status_code == 404
+
+
+def test_chapter_animation_is_available_only_when_present(
+    client, upload, wait_for_import, server
+):
+    response = upload(client, "first-book.epub")
+    assert response.status_code == 201, response.text
+    book = wait_for_import(client, response.json()["id"])
+    book_id = book["id"]
+
+    missing = client.get(f"/api/books/{book_id}/chapters/0/animation")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "这一章还没有动画"
+
+    animation_dir = server.data_dir / "animations" / book_id
+    animation_dir.mkdir(parents=True)
+    (animation_dir / "0.html").write_text(
+        "<!doctype html><html><body><p>测试动画</p></body></html>",
+        encoding="utf-8",
+    )
+
+    response = client.get(f"/api/books/{book_id}/chapters/0/animation")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "测试动画" in response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get(f"/api/books/{book_id}/chapters/99/animation").status_code == 404
