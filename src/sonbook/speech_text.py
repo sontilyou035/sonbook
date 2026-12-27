@@ -175,7 +175,7 @@ def _number_to_chinese(text: str) -> str:
     return _NUMBER.sub(number, text)
 
 
-def normalize_text(text: str) -> str:
+def _normalize_text_once(text: str) -> str:
     """Text that goes into both the cache key and the local TTS engine.
 
     The display model keeps the author's text. This function:
@@ -228,3 +228,21 @@ def normalize_text(text: str) -> str:
     text = _LEADING_CLAUSE_PUNCT.sub("", text)
     text = _number_to_chinese(text)
     return _WHITESPACE.sub(" ", text).strip()
+
+
+def normalize_text(text: str) -> str:
+    """Normalize text to a stable fixed point.
+
+    Planning and synthesis both normalize the same sentence. If the two passes
+    produced different text (for example a space left next to a year or an
+    acronym-derived digit), they would compute different cache keys and the
+    background planner would never see the generated segment. Keep this
+    idempotent.
+    """
+
+    for _ in range(4):
+        normalized = _normalize_text_once(text)
+        if normalized == text:
+            return normalized
+        text = normalized
+    return text

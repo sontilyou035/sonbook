@@ -59,12 +59,29 @@ from sonbook.speech_text import (
         ("LED灯、低GI饮食和AB型。", "L E D灯、低G I饮食和A B型。"),
         (
             "IGF-1、SARS-CoV-2 与 CH3。",
-            "I G F-一、SARS C O V 二与C H 三。",
+            "I G F-一、SARS C O V二与C H三。",
         ),
     ],
 )
 def test_normalize_text_expands_or_removes_unspoken_marks(raw: str, spoken: str) -> None:
     assert normalize_text(raw) == spoken
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "IGF-1、SARS-CoV-2 与 CH3。",
+        "例如面对COVID-十九的SARS C O V二病毒感染。",
+        "USDA 2型糖尿病；FDA 3期。",
+        "C O V 2 病毒。",
+        "2MAD和OMAD都是缩写。",
+        "2025年12月25日清晨，气温只有3.5℃。",
+        "AI、long COVID 这样的词。",
+    ],
+)
+def test_normalize_text_is_idempotent(raw: str) -> None:
+    once = normalize_text(raw)
+    assert normalize_text(once) == once
 
 
 @pytest.mark.parametrize("raw", ["——", "……", "“”", "《》", "   "])
